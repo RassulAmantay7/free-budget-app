@@ -58,9 +58,7 @@ object Ledger {
             if (date <= today) run = Math.addExact(run, net)
             Day(date, ts.sortedByDescending { it.seq }, net, if (date <= today) run else null)
         }.reversed()
-        val cats = list.filter { it.date <= today }.groupBy { it.categoryId }
-            .map { (c, ts) -> CategorySum(c, ts.fold(0L) { a, t -> Math.addExact(a, t.amount) }, ts.size) }
-            .sortedBy { it.amount }
+        val cats = Overview.byCategory(list.filter { it.date <= today }).map { CategorySum(it.categoryId, it.amount, it.txns.size) }
         return History(p, opening, inflow, outflow, Math.subtractExact(Math.addExact(opening, inflow), outflow), income, expense, days, cats)
     }
 

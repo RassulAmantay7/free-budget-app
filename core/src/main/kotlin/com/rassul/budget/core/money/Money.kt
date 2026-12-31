@@ -39,6 +39,14 @@ object Money {
             if (symbol) "\u00A0" + (SYMBOL[c.code] ?: c.code) else ""
     }
 
+    /** Запись как в Money Lover: «1,234.56», «365», «30.3»; с валютой — «€ 512.07», «-€ 5». Точное значение, без округления. */
+    fun show(x: Long, c: Currency, symbol: Boolean = false): String {
+        val d = BigInteger.valueOf(x).abs().toString().padStart(c.exp + 1, '0')
+        val whole = d.dropLast(c.exp).reversed().chunked(3).joinToString(",").reversed()
+        val frac = d.takeLast(c.exp).trimEnd('0')
+        return (if (x < 0) "-" else "") + (if (symbol) (SYMBOL[c.code] ?: c.code) + "\u00A0" else "") + whole + if (frac.isEmpty()) "" else ".$frac"
+    }
+
     /** Машинная запись суммы («-12.50») в единицы. Лишние значащие знаки — null, без округления. */
     fun parsePlain(s: String, exp: Int): Long? {
         val m = Regex("(-?)(\\d{1,18})(?:\\.(\\d+))?").matchEntire(s) ?: return null
