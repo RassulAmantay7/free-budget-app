@@ -20,8 +20,8 @@ fun main(args: Array<String>) {
     val plan = Importer.plan(empty, parsed)
     val book = Importer.apply(plan, args[1], "", emptyMap(), today)
     println("добавлено ${plan.added}, дублей ${plan.duplicates}, пропущено ${plan.skipped.size}, новых категорий ${plan.newCategories.size}")
-    val cur = book.wallets.values.first().currency
-    fun show(name: String, p: Period) = Ledger.history(book, null, p, today).let {
+    val cur = book.main
+    fun show(name: String, p: Period) = Ledger.history(book.view(null), null, p, today).let {
         println("$name: доход ${Money.format(it.income, cur)}, расход ${Money.format(it.expense, cur)}, остаток ${Money.format(it.closing, cur)}")
     }
     show("Всё время", Period.all(book.txns.values.minOfOrNull { it.date }, today))

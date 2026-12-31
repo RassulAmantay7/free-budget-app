@@ -7,9 +7,9 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import com.rassul.budget.MainActivity
-import com.rassul.budget.core.ledger.Ledger
 import com.rassul.budget.core.model.BookError
 import com.rassul.budget.core.model.DefaultCategories
+import com.rassul.budget.core.model.Fx
 import com.rassul.budget.core.model.Wallet
 import com.rassul.budget.core.money.Calculator
 import com.rassul.budget.core.money.Currency
@@ -21,7 +21,6 @@ const val SIGNED = InputType.TYPE_CLASS_PHONE
 class WalletsScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     override fun view(): View {
         val body = a.col()
-        val total = Ledger.scope(book, null)
         fun row(w: Wallet) = a.row().apply {
             setBackgroundColor(C.CARD)
             minimumHeight = a.dp(68)
@@ -31,8 +30,12 @@ class WalletsScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
                 addView(a.tv(w.name, 16f, bold = true).oneLine())
                 if (w.excludeTotal) addView(a.tv("Не входит в итог", 12.5f, C.SUB))
             }, lp(0, WRAP, 1f))
-            val x = balanceOf(listOf(w))
-            addView(a.tv(Money.show(x, w.currency, symbol = true), 16f, if (x < 0) C.RED else C.TEXT), lp(WRAP, WRAP).margins(a, l = 8))
+            val x = totalBalance(w.id)
+            addView(a.col().apply {
+                gravity = Gravity.END
+                addView(a.tv(Money.show(x, w.currency, symbol = true), 16f, if (x < 0) C.RED else C.TEXT), lp(WRAP, WRAP))
+                inMain(x, w.currency)?.let { addView(a.tv("≈ $it", 13f, C.SUB), lp(WRAP, WRAP)) }
+            }, lp(WRAP, WRAP).margins(a, l = 8))
             click { a.push("wallet") { putLong("id", w.id) } }
         }
         body.addView(a.row().apply {
@@ -41,8 +44,10 @@ class WalletsScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             setPadding(a.dp(16), a.dp(8), a.dp(16), a.dp(8))
             addView(a.image(walletIcon(null, 36)), lp(WRAP, WRAP).margins(a, r = 16))
             addView(a.tv("Итого", 16f, bold = true), lp(0, WRAP, 1f))
-            addView(a.tv(Money.show(balanceOf(total), book.mainCurrency(), symbol = true), 17f, bold = true))
-        }, lp().margins(a, t = 12, b = 12))
+            addView(a.tv(Money.show(totalBalance(), book.mainCurrency(), symbol = true), 17f, bold = true))
+        }, lp().margins(a, t = 12))
+        missingNote()?.let { body.addView(it, lp().margins(a, 16, 0, 16, 0)) }
+        body.addView(a.link("Перевод между кошельками") { a.push("edit") { putInt("kind", 2) } }, lp().margins(a, 16, 4, 16, 8))
         val (archived, active) = book.ordered().partition { it.archived }
         active.forEach { body.addView(row(it), lp()); body.addView(a.line(68)) }
         if (archived.isNotEmpty()) {
@@ -54,6 +59,14 @@ class WalletsScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     }
 }
 
+/** Сумма кошелька другой валюты в основной; null — та же валюта или нет курса. */
+private fun Screen.inMain(x: Long, c: Currency): String? {
+    val main = book.mainCurrency()
+    if (c == main) return null
+    val v = try { Fx.convert(book, x, c, main) } catch (e: BookError) { null }
+    return v?.let { Money.show(it, main, symbol = true) }
+}
+
 class WalletScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     private val id get() = st.getLong("id")
 
@@ -61,6 +74,7 @@ class WalletScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         if (st.containsKey("name")) return
         val w = book.wallets[id]
         st.putString("name", w?.name ?: "")
+        st.putString("cur", (w?.currency ?: book.mainCurrency()).code)
         st.putString("initial", w?.let { expression(it.initial, it.currency) } ?: "0")
         st.putBoolean("excl", w?.excludeTotal ?: false)
         st.putBoolean("arch", w?.archived ?: false)
@@ -69,12 +83,18 @@ class WalletScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     override fun view(): View {
         init()
         val old = book.wallets[id]
-        val cur = old?.currency ?: book.mainCurrency()
+        val cur = Currency.of(st.getString("cur")!!)
         val body = a.col().apply { setBackgroundColor(C.CARD); setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(24)) }
         val name = Field(a, "Название", st.getString("name")!!, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) { st.putString("name", it) }
         body.addView(name.view, lp())
-        body.addView(a.tv("Валюта: ${cur.code}", 16f), lp().margins(a, t = 12))
-        body.addView(a.tv("Пока все кошельки ведутся в одной валюте. Разные валюты появятся в сборке 4.", 13f, C.SUB), lp().margins(a, b = 8))
+        if (old != null && book.txns.values.any { it.walletId == id }) {
+            body.addView(a.tv("Валюта: ${cur.code}", 16f), lp().margins(a, t = 12))
+            body.addView(a.tv("Сменить нельзя: в кошельке уже есть операции.", 13f, C.SUB), lp().margins(a, b = 8))
+        } else {
+            val codes = (Fx.CHOICE + listOfNotNull(old?.currency) + cur).distinct()
+            body.addView(a.tv("Валюта", 13f, C.SUB), lp().margins(a, t = 8, b = 4))
+            body.addView(a.chips(codes.map { it.code }, codes.indexOf(cur)) { st.putString("cur", codes[it].code); a.render() }, lp().margins(a, b = 8))
+        }
 
         lateinit var save: android.widget.TextView
         lateinit var initial: Field
@@ -95,10 +115,8 @@ class WalletScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             val excl = st.getBoolean("excl")
             try {
                 a.app.change { b ->
-                    val next = if (old == null) b.addWallet(n, cur, units, excludeTotal = excl)
-                    else b.editWallet(old.copy(name = n, initial = units, excludeTotal = excl, archived = st.getBoolean("arch")))
-                    if (next.mixedTotal()) throw BookError("В этом кошельке другая валюта (${cur.code}), в общий итог его пока включить нельзя")
-                    next
+                    if (old == null) b.addWallet(n, cur, units, excludeTotal = excl)
+                    else b.editWallet(old.copy(name = n, currency = cur, initial = units, excludeTotal = excl, archived = st.getBoolean("arch")))
                 }
             } catch (e: BookError) { name.error(e.message); return@button }
             a.pop()
@@ -125,7 +143,7 @@ class AdjustScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     override fun view(): View {
         val w = book.wallets[st.getLong("id")] ?: return a.col().apply { addView(a.topBar("Остаток", { a.pop() })) }
         val body = a.col().apply { setBackgroundColor(C.CARD); setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(24)) }
-        body.addView(a.tv("${w.name}: сейчас по учёту " + Money.show(balanceOf(listOf(w)), w.currency, symbol = true)), lp().margins(a, b = 12))
+        body.addView(a.tv("${w.name}: сейчас по учёту " + Money.show(totalBalance(w.id), w.currency, symbol = true)), lp().margins(a, b = 12))
         lateinit var save: android.widget.TextView
         lateinit var field: Field
         fun check(touched: Boolean): Long? {

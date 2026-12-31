@@ -48,7 +48,7 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     }
 
     private fun header(c: LinearLayout) {
-        val total = balanceOf(Ledger.scope(book, null))
+        val total = totalBalance()
         val line = a.row()
         val left = a.col()
         left.addView(a.row().apply {
@@ -61,7 +61,9 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         left.addView(a.tv("Общий баланс", 14f, C.SUB))
         line.addView(left, lp(0, WRAP, 1f))
         line.addView(a.iconBtn("search", "Поиск") { a.tab("ops"); a.push("search") })
-        c.addView(line, lp().margins(a, 4, 0, 0, 18))
+        val note = missingNote()
+        c.addView(line, lp().margins(a, 4, 0, 0, if (note == null) 18 else 0))
+        note?.let { c.addView(it, lp().margins(a, 4, 0, 0, 10)) }
     }
 
     private fun section(c: LinearLayout, title: String, link: String? = null, f: () -> Unit = {}) {
@@ -87,14 +89,14 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             setPadding(a.dp(16), a.dp(8), a.dp(16), a.dp(8))
             addView(a.image(walletIcon(w)), lp(WRAP, WRAP).margins(a, r = 13))
             addView(a.tv(w.name, 15.5f, bold = true).oneLine(), lp(0, WRAP, 1f))
-            addView(a.tv(if (hide) HIDDEN else Money.show(balanceOf(listOf(w)), w.currency, symbol = true), 15.5f, bold = true))
+            addView(a.tv(if (hide) HIDDEN else Money.show(totalBalance(w.id), w.currency, symbol = true), 15.5f, bold = true))
             click(14) { a.prefs.edit().putLong("opsWallet", w.id).apply(); a.tab("ops") }
         }, lp())
         c.addView(card, lp())
     }
 
     private fun report(c: LinearLayout) {
-        val trend = Overview.trend(book, null, today, cur.exp)
+        val trend = Overview.trend(book.view(null), null, today, cur.exp)
         val expense = st.getInt("kind") == 0
         val page = st.getInt("page")
         val card = a.card().apply { setPadding(a.dp(14), a.dp(6), a.dp(14), a.dp(4)) }
@@ -138,7 +140,7 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         } else {
             val month = Period.of(PeriodType.MONTH, today)
             val values = listOf(month.shift(-1)!!, month).map { p ->
-                Ledger.history(book, null, p, today).let { if (expense) it.expense else it.income }
+                Ledger.history(book.view(null), null, p, today).let { if (expense) it.expense else it.income }
             }
             card.addView(Bars(a, values, listOf("Прошлый месяц", "Этот месяц"), values.map { money(it) }, color, flip), lp(MATCH, a.dp(230)))
         }
@@ -162,7 +164,7 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         val month = st.getInt("week") == 0
         card.addView(a.chips(listOf("Неделя", "Месяц"), if (month) 1 else 0) { st.putInt("week", 1 - it); a.render() }, lp().margins(a, b = 8))
         val type = if (month) PeriodType.MONTH else PeriodType.WEEK
-        val top = Overview.top(book, null, type, today)
+        val top = Overview.top(book.view(null), null, type, today)
         if (top.items.isEmpty()) card.addView(a.tv("Расходов за период нет", 15f, C.SUB).apply { gravity = Gravity.CENTER; setPadding(0, a.dp(20), 0, a.dp(20)) }, lp())
         for (i in top.items) {
             val cat = book.categories[i.categoryId]
@@ -183,22 +185,25 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     private fun recent(c: LinearLayout) {
         section(c, "Недавние операции", "Посмотреть все") { a.tab("ops") }
         val card = a.card().apply { setPadding(a.dp(14), a.dp(8), a.dp(14), a.dp(8)) }
-        val ids = Ledger.scope(book, null).mapTo(HashSet()) { it.id }
-        val list = book.txns.values.asSequence().filter { it.walletId in ids && it.date <= today }.sortedWith(Overview.NEWEST).take(3).toList()
+        val v = book.view(null)
+        val ids = Ledger.scope(v, null).mapTo(HashSet()) { it.id }
+        val list = v.txns.values.asSequence().filter { it.walletId in ids && it.date <= today }.sortedWith(Overview.NEWEST).take(3).toList()
         if (list.isEmpty()) card.addView(a.tv("Операций пока нет. Нажмите «+», чтобы добавить первую.", 15f, C.SUB).apply {
             gravity = Gravity.CENTER; setPadding(0, a.dp(20), 0, a.dp(20))
         }, lp())
         for (t in list) {
             val cat = book.categories[t.categoryId]
+            val look = look(t, cur)
+            val sub = listOfNotNull(t.date.long(), look.route).joinToString(" · ")
             card.addView(a.row().apply {
                 minimumHeight = a.dp(60)
                 addView(a.image(catIcon(cat, badge = true)), lp(WRAP, WRAP).margins(a, r = 17))
                 addView(a.col().apply {
-                    addView(a.tv(cat?.name ?: "?", 16f).oneLine())
-                    addView(a.tv(t.date.long(), 13f, C.SUB))
+                    addView(a.tv(look.title, 16f).oneLine())
+                    addView(a.tv(sub, 13f, C.SUB).oneLine())
                 }, lp(0, WRAP, 1f))
-                addView(a.tv(if (hide) HIDDEN else unsigned(t.amount, book.currencyOf(t)), 16f, amountColor(t.amount)))
-                contentDescription = listOf(cat?.name, if (t.amount < 0) "расход" else "доход", if (hide) "сумма скрыта" else unsigned(t.amount, book.currencyOf(t), true), t.date.long()).joinToString(", ")
+                addView(a.tv(if (hide) HIDDEN else look.money, 16f, look.color), lp(WRAP, WRAP).margins(a, l = 8))
+                contentDescription = listOfNotNull(look.title, look.route, look.word, if (hide) "сумма скрыта" else look.money, t.date.long()).joinToString(", ")
                 click(8) { a.push("txn") { putLong("id", t.id) } }
             }, lp())
         }

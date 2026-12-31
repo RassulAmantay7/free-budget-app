@@ -26,8 +26,9 @@ class Db(context: Context, name: String = NAME) : SQLiteOpenHelper(context, name
                 Category(getLong(0), Kind.valueOf(getString(1)), getString(2), longOrNull(3), getString(4), getInt(5), getInt(6),
                     if (isNull(7)) null else getString(7), longOrNull(8))
             }.associateBy { it.id },
-            txns = db.rows("SELECT id,wallet_id,category_id,amount,date,seq,note,exclude_report,import_id FROM txn ORDER BY id") {
-                Txn(getLong(0), getLong(1), getLong(2), getLong(3), LocalDate.parse(getString(4)), getLong(5), getString(6), flag(7), longOrNull(8))
+            txns = db.rows("SELECT id,wallet_id,category_id,amount,date,seq,note,exclude_report,import_id,transfer_id,orig_amount,orig_currency,orig_rate FROM txn ORDER BY id") {
+                Txn(getLong(0), getLong(1), getLong(2), getLong(3), LocalDate.parse(getString(4)), getLong(5), getString(6), flag(7), longOrNull(8),
+                    longOrNull(9), if (isNull(10)) null else Original(getLong(10), Currency.of(getString(11)), getString(12)))
             }.associateBy { it.id },
             imports = db.rows("SELECT id,file_name,created_at,added,duplicates,skipped,cancelled FROM import_batch ORDER BY id") {
                 ImportBatch(getLong(0), getString(1), getString(2), getInt(3), getInt(4), getInt(5), flag(6))
@@ -40,6 +41,9 @@ class Db(context: Context, name: String = NAME) : SQLiteOpenHelper(context, name
             }.associateBy { it.id },
             aliases = db.rows("SELECT id,kind,name,target_id FROM import_alias ORDER BY id") {
                 ImportAlias(getLong(0), if (isNull(1)) null else Kind.valueOf(getString(1)), getString(2), getLong(3))
+            }.associateBy { it.id },
+            rates = db.rows("SELECT id,currency,per_eur,updated,main FROM rate ORDER BY id") {
+                Rate(getLong(0), Currency.of(getString(1)), if (isNull(2)) null else getString(2), getString(3), flag(4))
             }.associateBy { it.id },
             nextId = db.rows("SELECT value FROM meta WHERE key='next_id'") { getString(0).toLong() }.firstOrNull() ?: 1L,
         )
@@ -60,7 +64,8 @@ class Db(context: Context, name: String = NAME) : SQLiteOpenHelper(context, name
             }
             db.put("txn", BookDiff.table(old.txns, new.txns)) {
                 cv("id" to it.id, "wallet_id" to it.walletId, "category_id" to it.categoryId, "amount" to it.amount, "date" to it.date.toString(),
-                    "seq" to it.seq, "note" to it.note, "exclude_report" to it.excludeReport, "import_id" to it.importId)
+                    "seq" to it.seq, "note" to it.note, "exclude_report" to it.excludeReport, "import_id" to it.importId, "transfer_id" to it.transferId,
+                    "orig_amount" to it.orig?.amount, "orig_currency" to it.orig?.currency?.code, "orig_rate" to it.orig?.rate)
             }
             db.put("import_batch", BookDiff.table(old.imports, new.imports)) {
                 cv("id" to it.id, "file_name" to it.fileName, "created_at" to it.createdAt, "added" to it.added, "duplicates" to it.duplicates,
@@ -74,6 +79,9 @@ class Db(context: Context, name: String = NAME) : SQLiteOpenHelper(context, name
             }
             db.put("import_alias", BookDiff.table(old.aliases, new.aliases)) {
                 cv("id" to it.id, "kind" to it.kind?.name, "name" to it.name, "target_id" to it.targetId)
+            }
+            db.put("rate", BookDiff.table(old.rates, new.rates)) {
+                cv("id" to it.id, "currency" to it.currency.code, "per_eur" to it.perEur, "updated" to it.updated, "main" to it.main)
             }
             db.replaceOrThrow("meta", null, cv("key" to "next_id", "value" to new.nextId.toString()))
             // Отказ внешних ключей на COMMIT оставил бы транзакцию открытой, поэтому проверяем заранее.

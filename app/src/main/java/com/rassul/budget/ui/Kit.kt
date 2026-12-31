@@ -41,6 +41,7 @@ object C {
     const val GREEN = 0xFF2DB84B.toInt()
     const val GREEN_DIM = 0xFF1E2A22.toInt()
     /** Текст на зелёной кнопке: тёмный, белый не проходит по контрасту. */
+    const val AMBER = 0xFFFFC857.toInt()
     const val ON_GREEN = 0xFF03150A.toInt()
 }
 

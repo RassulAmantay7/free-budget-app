@@ -3,8 +3,8 @@ package com.rassul.budget.core.model
 import com.rassul.budget.core.money.Currency
 import java.time.LocalDate
 
-/** Вид категории. ADJUST — служебная «Корректировка», в доход и расход не входит. */
-enum class Kind { INCOME, EXPENSE, ADJUST }
+/** Вид категории. ADJUST («Корректировка») и TRANSFER («Перевод») — служебные, в доход и расход не входят. */
+enum class Kind { INCOME, EXPENSE, ADJUST, TRANSFER }
 
 data class Wallet(
     val id: Long, val name: String, val currency: Currency, val initial: Long,
@@ -19,11 +19,22 @@ data class Category(
     val systemKey: String? = null, val importId: Long? = null,
 )
 
-/** [amount] — со знаком: доход +, расход −. [seq] задаёт порядок внутри дня: больше — выше. */
+/**
+ * [amount] — со знаком, в валюте кошелька: доход +, расход −. [seq] задаёт порядок внутри дня: больше — выше.
+ * [transferId] — общий номер строк одного перевода: списание, зачисление, комиссия (docs/math.md, 11.3).
+ * [orig] — как сумма была введена, если в другой валюте (11.4).
+ */
 data class Txn(
     val id: Long, val walletId: Long, val categoryId: Long, val amount: Long, val date: LocalDate,
     val seq: Long, val note: String = "", val excludeReport: Boolean = false, val importId: Long? = null,
+    val transferId: Long? = null, val orig: Original? = null,
 )
+
+/** Исходная сумма (> 0), её валюта и курс: сколько единиц валюты кошелька за 1 единицу [currency], для показа. */
+data class Original(val amount: Long, val currency: Currency, val rate: String)
+
+/** Валюта и её курс: [perEur] единиц за 1 EUR, null — не задан. [main] — валюта общего итога (одна). */
+data class Rate(val id: Long, val currency: Currency, val perEur: String?, val updated: String, val main: Boolean = false)
 
 data class ImportBatch(
     val id: Long, val fileName: String, val createdAt: String,

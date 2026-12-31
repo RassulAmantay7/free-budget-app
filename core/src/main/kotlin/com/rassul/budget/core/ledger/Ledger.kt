@@ -42,9 +42,13 @@ object Ledger {
         val opening = balance(scope, book.txns.values, p.from.minusDays(1), today)
         val list = book.txns.values.filter { it.walletId in ids && it.date >= p.from && it.date <= p.to }
         var inflow = 0L; var outflow = 0L; var income = 0L; var expense = 0L
+        fun move(x: Long) { if (x > 0) inflow = Math.addExact(inflow, x) else outflow = Math.subtractExact(outflow, x) }
+        // Перевод внутри набора — одно движение: остаётся только курсовая разница (docs/math.md, 11.3).
+        val inside = HashMap<Long, Long>()
         for (t in list) {
             if (t.date > today) continue
-            if (t.amount > 0) inflow = Math.addExact(inflow, t.amount) else outflow = Math.subtractExact(outflow, t.amount)
+            if (t.transferId != null && book.categories[t.categoryId]?.kind == Kind.TRANSFER) inside.merge(t.transferId, t.amount, Math::addExact)
+            else move(t.amount)
             if (t.excludeReport) continue
             when (book.categories[t.categoryId]?.kind) {
                 Kind.INCOME -> income = Math.addExact(income, t.amount)
@@ -52,6 +56,7 @@ object Ledger {
                 else -> {}
             }
         }
+        inside.values.forEach(::move)
         var run = opening
         val days = list.groupBy { it.date }.toSortedMap().map { (date, ts) ->
             val net = ts.fold(0L) { a, t -> Math.addExact(a, t.amount) }
@@ -66,5 +71,5 @@ object Ledger {
         c.parentId?.let { book.categories[it]?.name + " · " + c.name } ?: c.name
 
     internal fun oneCurrency(scope: List<Wallet>) =
-        require(scope.map { it.currency }.distinct().size <= 1) { "Общий итог по разным валютам появится в сборке 4" }
+        require(scope.map { it.currency }.distinct().size <= 1) { "Набор кошельков в разных валютах: нужен Book.view" }
 }

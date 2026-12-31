@@ -23,7 +23,7 @@ abstract class ReportBase(a: MainActivity, st: Bundle) : PeriodScreen(a, st) {
     protected val cur by lazy { wallet?.currency ?: book.mainCurrency() }
     private val first by lazy { firstDate(wallet) }
     protected val period: Period by lazy { period(first) }
-    protected val data by lazy { Report.build(book, wallet?.id, period, today, cur.exp) }
+    protected val data by lazy { Report.build(book.view(wallet?.id), wallet?.id, period, today, cur.exp) }
 
     protected fun money(x: Long, symbol: Boolean = false) = Money.show(x, cur, symbol)
     protected fun next(name: String, fill: Bundle.() -> Unit = {}) = a.push(name) { putInt("tab", tab); fill() }
@@ -155,7 +155,7 @@ class CategoryReportScreen(a: MainActivity, st: Bundle) : ReportBase(a, st) {
         if (pie.total == 0L) c.addView(empty(if (kind == Kind.INCOME) "Доходов за период нет" else "Расходов за период нет"), lp())
         else {
             c.addView(PieView(a, this, pie, if (kind == Kind.INCOME) "Доход" else "Расход"), lp(MATCH, a.dp(230)))
-            for (s in Report.pie(book, Report.operations(book, wallet?.id, period, kind, today), Int.MAX_VALUE).slices) {
+            for (s in Report.pie(book, Report.operations(book.view(wallet?.id), wallet?.id, period, kind, today), Int.MAX_VALUE).slices) {
                 val cat = book.categories[s.categoryId]
                 c.addView(a.row().apply {
                     minimumHeight = a.dp(58)

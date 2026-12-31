@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import com.rassul.budget.core.model.Txn
+import com.rassul.budget.core.money.Currency
 import com.rassul.budget.core.money.Money
 import java.time.LocalDate
 import java.time.YearMonth
@@ -28,11 +29,12 @@ sealed class Line {
 }
 
 /** Список с переиспользованием строк: тысячи операций не раздуваются разом. */
-fun Screen.txnList(lines: List<Line>): ListView = ListView(a).apply {
+/** [cur] — валюта итогов в заголовках. */
+fun Screen.txnList(lines: List<Line>, cur: Currency): ListView = ListView(a).apply {
     divider = null
     selector = a.shape(0, 0)
     isVerticalScrollBarEnabled = true
-    adapter = LineAdapter(this@txnList, lines)
+    adapter = LineAdapter(this@txnList, lines, cur)
     setSelectionFromTop(st.getInt("pos"), st.getInt("off"))
     setOnScrollListener(object : AbsListView.OnScrollListener {
         override fun onScrollStateChanged(v: AbsListView, state: Int) {}
@@ -46,10 +48,9 @@ fun Screen.txnList(lines: List<Line>): ListView = ListView(a).apply {
 
 private class Holder(val icon: ImageView?, val title: TextView, val sub: TextView, val right: TextView)
 
-private class LineAdapter(val s: Screen, val lines: List<Line>) : BaseAdapter() {
+private class LineAdapter(val s: Screen, val lines: List<Line>, val cur: Currency) : BaseAdapter() {
     private val a = s.a
     private val book = s.book
-    private val cur = book.mainCurrency()
 
     override fun getCount() = lines.size
     override fun getItem(i: Int) = lines[i]
@@ -148,6 +149,7 @@ private class LineAdapter(val s: Screen, val lines: List<Line>) : BaseAdapter() 
         val h = v.tag as Holder
         val t = l.t
         val cat = book.categories[t.categoryId]
+        val look = s.look(t, cur)
         val nested = l.mode == 1
         h.icon!!.visibility = if (nested) View.INVISIBLE else View.VISIBLE
         if (!nested) h.icon.setImageDrawable(s.catIcon(cat, badge = true))
@@ -156,16 +158,14 @@ private class LineAdapter(val s: Screen, val lines: List<Line>) : BaseAdapter() 
             h.title.text = "%02d %s %d, %s".format(t.date.dayOfMonth, monthGenitive(t.date), t.date.year, t.date.weekday(s.today))
             h.title.textSize = 14.5f
             h.title.maxLines = 2
-        } else h.title.text = cat?.name ?: "?"
+        } else h.title.text = look.title
         val note = t.note.replace('\n', ' ')
-        val sub = if (l.mode == 2) listOf(t.date.long(), note).filter { it.isNotEmpty() }.joinToString(" · ") else note
+        val sub = listOfNotNull(t.date.long().takeIf { l.mode == 2 }, look.route, note.ifEmpty { null }).joinToString(" · ")
         h.sub.text = sub
         h.sub.visibility = if (sub.isEmpty()) View.GONE else View.VISIBLE
-        val money = unsigned(t.amount, book.currencyOf(t))
-        h.right.text = money
-        h.right.setTextColor(amountColor(t.amount))
-        v.contentDescription = listOf(cat?.name, if (t.amount < 0) "расход" else "доход", money, t.date.long(), note)
-            .filter { !it.isNullOrEmpty() }.joinToString(", ")
+        h.right.text = look.money
+        h.right.setTextColor(look.color)
+        v.contentDescription = listOfNotNull(look.title, look.route, look.word, look.money, t.date.long(), note.ifEmpty { null }).joinToString(", ")
         v.isFocusable = false
         v.setOnClickListener { a.push("txn") { putLong("id", t.id) } }
         return v

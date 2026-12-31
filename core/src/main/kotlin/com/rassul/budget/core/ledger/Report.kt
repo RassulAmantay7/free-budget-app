@@ -47,6 +47,7 @@ object Report {
         val total = Math.abs(Overview.sum(txns))
         val groups = Overview.byCategory(txns) { book.categories[it.categoryId]?.parentId ?: it.categoryId }.sortedByDescending { Math.abs(it.amount) }
         fun slice(id: Long?, x: Long) = Slice(id, Math.abs(x), Overview.percent(Math.abs(x), total))
+        if (total == 0L) return Pie(0, emptyList())
         if (groups.size <= limit) return Pie(total, groups.map { slice(it.categoryId, it.amount) })
         val head = groups.take(limit - 1)
         return Pie(total, head.map { slice(it.categoryId, it.amount) } + slice(null, groups.drop(limit - 1).fold(0L) { a, g -> Math.addExact(a, g.amount) }))

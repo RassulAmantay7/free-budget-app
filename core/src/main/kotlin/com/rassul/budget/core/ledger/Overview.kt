@@ -90,6 +90,7 @@ object Overview {
             it.walletId in ids && it.date >= p.from && it.date <= today && !it.excludeReport && book.categories[it.categoryId]?.kind == Kind.EXPENSE
         }
         val total = list.fold(0L) { a, t -> Math.subtractExact(a, t.amount) }
+        if (total == 0L) return Top(0, emptyList()) // в том числе когда все суммы стали нулём после пересчёта валют
         val groups = byCategory(list) { book.categories[it.categoryId]?.parentId ?: it.categoryId }
         return Top(total, groups.sortedBy { it.amount }.take(count).map { TopItem(it.categoryId, -it.amount, percent(-it.amount, total)) })
     }
@@ -100,7 +101,7 @@ object Overview {
         val e = BigInteger.valueOf(whole)
         val p = (BigInteger.valueOf(200) * BigInteger.valueOf(part) + e) / (BigInteger.TWO * e)
         return when {
-            part > 0 && p.signum() == 0 -> "<1%"
+            p.signum() == 0 -> "<1%" // в том числе группа, ставшая нулём после пересчёта валют
             part < whole && p.toInt() >= 100 -> ">99%"
             else -> "$p%"
         }

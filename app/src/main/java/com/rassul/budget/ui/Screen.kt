@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import com.rassul.budget.MainActivity
 import com.rassul.budget.core.ledger.Ledger
 import com.rassul.budget.core.model.Book
@@ -51,7 +52,7 @@ fun createScreen(a: MainActivity, st: Bundle): Screen = when (st.getString("r"))
     "wallets" -> WalletsScreen(a, st)
     "profile" -> ProfileScreen(a, st)
     "first" -> FirstScreen(a, st)
-    "edit" -> EditScreen(a, st)
+    "edit" -> formScreen(a, st)
     "txn" -> TxnScreen(a, st)
     "search" -> SearchScreen(a, st)
     "catops" -> CategoryOpsScreen(a, st)
@@ -66,6 +67,7 @@ fun createScreen(a: MainActivity, st: Bundle): Screen = when (st.getString("r"))
     "import" -> ImportScreen(a, st)
     "preview" -> PreviewScreen(a, st)
     "backup" -> BackupScreen(a, st)
+    "rates" -> RatesScreen(a, st)
     "about" -> AboutScreen(a, st)
     else -> HomeScreen(a, st)
 }
@@ -73,20 +75,59 @@ fun createScreen(a: MainActivity, st: Bundle): Screen = when (st.getString("r"))
 // --- Общее для экранов (расчёты — только из core) ---
 
 /** Валюта общего итога. */
-fun Book.mainCurrency(): Currency =
-    (Ledger.scope(this, null).firstOrNull() ?: wallets.values.minByOrNull { it.sort })?.currency ?: Currency.of("EUR")
+fun Book.mainCurrency(): Currency = main
 
-fun Book.currencyOf(t: Txn): Currency = wallets[t.walletId]?.currency ?: mainCurrency()
+fun Book.currencyOf(t: Txn): Currency = wallets[t.walletId]?.currency ?: main
 
-/** Общий итог возможен только в одной валюте (до сборки 4). */
-fun Book.mixedTotal(): Boolean = Ledger.scope(this, null).map { it.currency }.distinct().size > 1
+/** Знак валюты («€», «₸»); для прочих — код. */
+fun symbol(c: Currency): String = Money.show(0, c, symbol = true).substringBefore('\u00A0')
 
 fun Book.ordered(): List<Wallet> = wallets.values.sortedWith(compareBy<Wallet> { it.sort }.thenBy { it.id })
 
-fun Screen.balanceOf(scope: List<Wallet>): Long = Ledger.balance(scope, book.txns.values, today, today)
+/** Остаток на сегодня: кошелька — в его валюте, всех (null) — в основной. */
+fun Screen.totalBalance(walletId: Long? = null): Long {
+    val v = book.view(walletId)
+    return Ledger.balance(Ledger.scope(v, walletId), v.txns.values, today, today)
+}
 
-fun Screen.catIcon(c: Category?, size: Int = 34, badge: Boolean = false) =
-    CircleIcon(c?.icon ?: "other", Icons.color(c?.color ?: 0, c?.id ?: 0), a.dp(size), badge)
+/** Янтарная подпись о кошельках, которые не вошли в общий итог из-за курса; null — все вошли. */
+fun Screen.missingNote(): TextView? {
+    val list = book.total.missing
+    if (list.isEmpty()) return null
+    val who = if (list.size == 1) "Не учтён кошелёк " else "Не учтены кошельки "
+    return a.link(who + list.joinToString { it.name } + ": укажите курс", C.AMBER) { a.push("rates") }
+        .apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+}
+
+/** «Карман → Копилка» по строкам перевода. */
+fun Book.transferRoute(transferId: Long): String {
+    val t = transfer(transferId)
+    fun name(x: Txn?) = x?.let { wallets[it.walletId]?.name } ?: "кошелёк удалён"
+    return "${name(t.out)} → ${name(t.into)}"
+}
+
+/**
+ * Как показать операцию в списке. [t] может быть из приведённого снимка: сумма, цвет и слово берутся из настоящей
+ * операции; если её валюта не [total], пишется знак валюты. У перевода цвет нейтральный, направление — знаком.
+ */
+class Look(val title: String, val route: String?, val money: String, val color: Int, val word: String)
+
+fun Screen.look(t: Txn, total: Currency): Look {
+    val real = book.txns[t.id] ?: t
+    val cat = book.categories[real.categoryId]
+    val c = book.currencyOf(real)
+    val move = cat?.kind == Kind.TRANSFER && real.transferId != null
+    val sum = unsigned(real.amount, c, c != total)
+    return if (move) Look("Перевод", book.transferRoute(real.transferId!!), (if (real.amount < 0) "−" else "+") + sum, C.TEXT,
+        if (real.amount < 0) "списание" else "зачисление")
+    else Look(cat?.name ?: "?", null, sum, amountColor(real.amount), if (real.amount < 0) "расход" else "доход")
+}
+
+fun Screen.catIcon(c: Category?, size: Int = 34, badge: Boolean = false): CircleIcon {
+    // у служебного «Перевода» нет своего цвета — берётся цвет рисунка
+    val color = c?.color?.takeIf { it != 0 } ?: Art.all[c?.icon]?.takeIf { c?.systemKey != null }?.color
+    return CircleIcon(c?.icon ?: "other", color ?: Icons.color(0, c?.id ?: 0), a.dp(size), badge)
+}
 
 fun Screen.walletIcon(w: Wallet?, size: Int = 34) =
     if (w == null) CircleIcon("globe", 0xFF3D7F6A.toInt(), a.dp(size)) else CircleIcon(w.icon, if (w.color != 0) w.color else 0xFF34495A.toInt(), a.dp(size))

@@ -37,6 +37,7 @@ class ProfileScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         val body = a.col().apply { setBackgroundColor(C.CARD); setPadding(0, a.dp(8), 0, a.dp(24)) }
         body.addView(menuRow("ops", "Мои кошельки") { a.tab("wallets") }, lp())
         body.addView(menuRow("box", "Категории") { a.push("cats") }, lp())
+        body.addView(menuRow("globe", "Валюты и курсы") { a.push("rates") }, lp())
         body.addView(a.line(65))
         body.addView(menuRow("import", "Импорт из Money Lover") { a.push("import") }, lp())
         body.addView(menuRow("backup", "Резервная копия") { a.push("backup") }, lp())
@@ -146,7 +147,7 @@ class PreviewScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         fun card() = a.card().apply { setPadding(a.dp(16), a.dp(10), a.dp(16), a.dp(10)) }.also { body.addView(it, lp().margins(a, b = 8)) }
         body.addView(a.tv(st.getString("name")!!, 17f, bold = true), lp())
         body.addView(a.tv("Добавится: ${plan.added}\nДублей (не добавятся): ${plan.duplicates}\nПропущено строк: ${plan.skipped.size}"), lp().margins(a, t = 6))
-        if (plan.missing.isNotEmpty()) body.addView(a.tv("Есть в приложении, но нет в файле: ${plan.missing.size}. Они останутся как есть.", 14f, 0xFFFFC857.toInt()), lp().margins(a, t = 6))
+        if (plan.missing.isNotEmpty()) body.addView(a.tv("Есть в приложении, но нет в файле: ${plan.missing.size}. Они останутся как есть.", 14f, C.AMBER), lp().margins(a, t = 6))
 
         if (plan.skipped.isNotEmpty()) {
             head("Пропущенные строки")
@@ -156,10 +157,6 @@ class PreviewScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         }
         if (plan.newWallets.isNotEmpty()) { head("Новые кошельки"); card().addView(a.tv(plan.newWallets.joinToString(", ") { "${it.name} (${it.currency.code})" })) }
         if (plan.newCategories.isNotEmpty()) { head("Новые категории (${plan.newCategories.size})"); card().addView(a.tv(plan.newCategories.joinToString(", ") { it.name })) }
-        val main = mainAfter(plan.newWallets.firstOrNull()?.currency?.code)
-        val foreign = plan.newWallets.filter { it.currency.code != main }
-        if (foreign.isNotEmpty()) body.addView(a.tv("Кошельки в другой валюте (${foreign.joinToString { it.name }}) не войдут в общий итог: разные валюты появятся в сборке 4.", 14f, 0xFFFFC857.toInt()), lp())
-
         val fields = ArrayList<() -> Boolean>()
         lateinit var go: android.widget.TextView
         for (w in d.checks) {
@@ -213,9 +210,6 @@ class PreviewScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         go.enable(fields.all { it() })
     }
 
-    private fun mainAfter(firstNew: String?): String =
-        (com.rassul.budget.core.ledger.Ledger.scope(book, null).firstOrNull()?.currency?.code) ?: firstNew ?: book.mainCurrency().code
-
     private fun run(d: Data) {
         val facts = HashMap<Long, Long>()
         for (w in d.checks) {
@@ -224,13 +218,10 @@ class PreviewScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         }
         val name = st.getString("name")!!
         val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
-        val main = mainAfter(d.plan.newWallets.firstOrNull()?.currency?.code)
         a.background("Импортирую…", {
             a.app.change { b ->
                 if (b !== d.book) throw BookError("Данные изменились, проверьте файл ещё раз")
-                var next = Importer.apply(d.plan, name, time, facts, today)
-                for (w in d.plan.newWallets) if (w.currency.code != main) next = next.editWallet(next.wallets.getValue(w.id).copy(excludeTotal = true))
-                next
+                Importer.apply(d.plan, name, time, facts, today)
             }
         }, { a.message(it); cache = null; a.render() }) {
             cache = null
@@ -257,7 +248,7 @@ class BackupScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     override fun view(): View {
         val body = a.col().apply { setPadding(a.dp(16), a.dp(16), a.dp(16), a.dp(24)) }
         body.addView(a.tv("Копия — это все ваши данные одним файлом."), lp())
-        body.addView(a.tv("Файл не зашифрован: кто получит его, увидит все операции.", 15f, 0xFFFFC857.toInt()), lp().margins(a, t = 8))
+        body.addView(a.tv("Файл не зашифрован: кто получит его, увидит все операции.", 15f, C.AMBER), lp().margins(a, t = 8))
         if (book.wallets.isNotEmpty()) body.addView(a.button("Сохранить копию") { a.createFile("budget-$today.db", SAVE_COPY) }, lp().margins(a, t = 20))
         body.addView(a.button("Восстановить из копии", false) { a.openFile(OPEN_COPY) }, lp().margins(a, t = 12))
         return page(a.topBar("Резервная копия", { a.pop() }), body)

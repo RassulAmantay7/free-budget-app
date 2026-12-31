@@ -44,8 +44,9 @@ abstract class PeriodScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     }
 
     protected fun firstDate(wallet: Wallet?): LocalDate? {
-        val ids = Ledger.scope(book, wallet?.id).mapTo(HashSet()) { it.id }
-        return book.txns.values.asSequence().filter { it.walletId in ids }.minOfOrNull { it.date }
+        val v = book.view(wallet?.id)
+        val ids = Ledger.scope(v, wallet?.id).mapTo(HashSet()) { it.id }
+        return v.txns.values.asSequence().filter { it.walletId in ids }.minOfOrNull { it.date }
     }
 
     protected fun pill(wallet: Wallet?): View = a.row().apply {
@@ -65,7 +66,7 @@ abstract class PeriodScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         addView(bar, lp())
         if (balance) {
             addView(a.tv("Баланс", 13f, C.SUB).apply { gravity = Gravity.CENTER }, lp())
-            addView(a.tv(Money.show(balanceOf(Ledger.scope(book, wallet?.id)), wallet?.currency ?: book.mainCurrency(), symbol = true), 19f, bold = true).apply { gravity = Gravity.CENTER }, lp())
+            addView(a.tv(Money.show(totalBalance(wallet?.id), wallet?.currency ?: book.mainCurrency(), symbol = true), 19f, bold = true).apply { gravity = Gravity.CENTER }, lp())
         }
         addView(tabs(first, future), lp())
         addView(a.line())
@@ -73,10 +74,10 @@ abstract class PeriodScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
 
     protected fun chooseWallet(selected: Wallet?) {
         fun pick(id: Long) { a.prefs.edit().putLong("opsWallet", id).apply(); reset(); a.render() }
-        val total = Money.show(balanceOf(Ledger.scope(book, null)), book.mainCurrency(), symbol = true)
+        val total = Money.show(totalBalance(), book.mainCurrency(), symbol = true)
         a.sheet("Кошелёк", listOf(Item("Итого", walletIcon(null), total, selected == null) { pick(-1) }) +
             book.ordered().filter { !it.archived || it.id == selected?.id }.map { w ->
-                Item(w.name, walletIcon(w), Money.show(balanceOf(listOf(w)), w.currency, symbol = true), w.id == selected?.id) { pick(w.id) }
+                Item(w.name, walletIcon(w), Money.show(totalBalance(w.id), w.currency, symbol = true), w.id == selected?.id) { pick(w.id) }
             })
     }
 
@@ -188,7 +189,7 @@ class OpsScreen(a: MainActivity, st: Bundle) : PeriodScreen(a, st) {
         val first = firstDate(wallet)
         return a.col().apply {
             addView(head(bar(wallet), wallet, first, future = true), lp())
-            addView(txnList(lines(wallet, first)), lp(MATCH, 0, 1f))
+            addView(txnList(lines(wallet, first), wallet?.currency ?: book.mainCurrency()), lp(MATCH, 0, 1f))
         }
     }
 
@@ -216,7 +217,7 @@ class OpsScreen(a: MainActivity, st: Bundle) : PeriodScreen(a, st) {
     private fun lines(wallet: Wallet?, first: LocalDate?): List<Line> {
         val future = tab == 1
         val period = if (future) Period.custom(minOf(today.plusDays(1), Period.MAX_DATE), Period.MAX_DATE) else period(first)
-        val h = Ledger.history(book, wallet?.id, period, today)
+        val h = Ledger.history(book.view(wallet?.id), wallet?.id, period, today)
         val days = if (future) h.days else h.days.filter { it.date <= today }
         val txns = days.flatMap { it.txns }
         val out = ArrayList<Line>(txns.size + days.size * 2 + 4)
@@ -279,15 +280,16 @@ class CategoryOpsScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         val cat = st.getLong("cat")
         val period = Period.custom(LocalDate.ofEpochDay(st.getLong("from")), LocalDate.ofEpochDay(st.getLong("to")))
         val wallet = book.wallets[st.getLong("wallet", -1)]
-        val list = Report.operations(book, wallet?.id, period, Kind.valueOf(st.getString("kind", "EXPENSE")), today)
+        val cur = wallet?.currency ?: book.mainCurrency()
+        val list = Report.operations(book.view(wallet?.id), wallet?.id, period, Kind.valueOf(st.getString("kind", "EXPENSE")), today)
             .filter { it.categoryId == cat || book.categories[it.categoryId]?.parentId == cat }
         val lines = ArrayList<Line>()
         lines += Line.Note("${period.from.slash()} – ${period.to.slash()}\n${ops(list.size)}, " +
-            unsigned(Overview.sum(list), wallet?.currency ?: book.mainCurrency(), symbol = true))
+            unsigned(Overview.sum(list), cur, symbol = true))
         list.forEach { lines += Line.Op(it, 2) }
         return a.col().apply {
             addView(a.topBar(book.categories[cat]?.name ?: "Категория", { a.pop() }), lp())
-            addView(txnList(lines), lp(MATCH, 0, 1f))
+            addView(txnList(lines, cur), lp(MATCH, 0, 1f))
         }
     }
 }
@@ -300,10 +302,11 @@ class SearchScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     override fun view(): View {
         val wallet = opsWallet()
         val cur = wallet?.currency ?: book.mainCurrency()
-        val ids = Ledger.scope(book, wallet?.id).mapTo(HashSet()) { it.id }
+        val v = book.view(wallet?.id)
+        val ids = Ledger.scope(v, wallet?.id).mapTo(HashSet()) { it.id }
         val names = book.categories.mapValues { foldName(Ledger.categoryPath(book, it.value)) }
         val all: List<Pair<Txn, String>> by lazy {
-            book.txns.values.filter { it.walletId in ids }.sortedWith(Overview.NEWEST).map { it to foldName(it.note) }
+            v.txns.values.filter { it.walletId in ids }.sortedWith(Overview.NEWEST).map { it to foldName(it.note) }
         }
         val results = FrameLayout(a)
         val root = a.col()
@@ -337,11 +340,13 @@ class SearchScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
                     (kind == 0 || book.kindOf(t) == if (kind == 1) Kind.EXPENSE else Kind.INCOME)
             }.map { it.first }
             val lines = ArrayList<Line>(found.size + 1)
+            // перевод — не доход и не расход
+            val moved = found.filter { book.kindOf(it) != Kind.TRANSFER }
             lines += Line.Note(if (found.isEmpty()) "Ничего не найдено" else "Найдено: ${ops(found.size)}\n" +
-                "Доходы ${Money.show(Overview.sum(found.filter { it.amount > 0 }), cur)}, расходы ${unsigned(Overview.sum(found.filter { it.amount < 0 }), cur)}\n" +
+                "Доходы ${Money.show(Overview.sum(moved.filter { it.amount > 0 }), cur)}, расходы ${unsigned(Overview.sum(moved.filter { it.amount < 0 }), cur)}\n" +
                 "Итог ${Money.show(Overview.sum(found), cur, symbol = true)}")
             found.forEach { lines += Line.Op(it, 2) }
-            results.addView(txnList(lines))
+            results.addView(txnList(lines, cur))
         }
         val later = Runnable { st.remove("pos"); st.remove("off"); run() }
         fun typed(key: String): (String) -> Unit = { v -> st.putString(key, v); results.removeCallbacks(later); results.postDelayed(later, 250) }
