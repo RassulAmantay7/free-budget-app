@@ -37,10 +37,10 @@ abstract class PeriodScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     )
 
     /** Период выбранной вкладки (кроме «будущего»). */
-    protected fun period(first: LocalDate?): Period = when (type) {
+    protected fun period(first: LocalDate?, k: Int): Period = when (type) {
         PeriodType.ALL -> Period.all(first, today)
         PeriodType.CUSTOM -> custom()
-        else -> Period.of(type, today).shift(minOf(tab, 0).toLong())!!
+        else -> Period.of(type, today).shift(minOf(k, 0).toLong())!!
     }
 
     protected fun firstDate(wallet: Wallet?): LocalDate? {
@@ -60,16 +60,98 @@ abstract class PeriodScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         click(24) { chooseWallet(wallet) }
     }
 
-    /** Шапка: полоса [bar], баланс и вкладки периодов. */
-    protected fun head(bar: View, wallet: Wallet?, first: LocalDate?, balance: Boolean = true, future: Boolean = false): View = a.col().apply {
-        setBackgroundColor(C.CARD)
-        addView(bar, lp())
-        if (balance) {
-            addView(a.tv("Баланс", 13f, C.SUB).apply { gravity = Gravity.CENTER }, lp())
-            addView(a.tv(Money.show(totalBalance(wallet?.id), wallet?.currency ?: book.mainCurrency(), symbol = true), 19f, bold = true).apply { gravity = Gravity.CENTER }, lp())
+    private var pager: Pager? = null
+    private var shown: List<Int> = emptyList()
+
+    /**
+     * Шапка (полоса [bar], баланс, вкладки) и под ней листатель периодов. Листание меняет только выбранную вкладку:
+     * шапка не перестраивается, у каждого периода своё место прокрутки.
+     */
+    protected fun periods(bar: View, wallet: Wallet?, first: LocalDate?, balance: Boolean = true, future: Boolean = false, make: (Int, Bundle) -> View): View {
+        val items = items(first, future)
+        val start = items.indexOfFirst { it.first == tab }.takeIf { it >= 0 } ?: items.indexOfFirst { it.first == 0 }
+        st.putInt("tab", items[start].first)
+        shown = items.map { it.first }
+
+        val strip = Strip(items.map { it.second }, start) { pager?.go(it) }
+        val jump = FrameLayout(a).apply {
+            addView(View(a).apply { background = a.shape(0xCC3A3A3C.toInt(), 20) }, FrameLayout.LayoutParams(a.dp(40), a.dp(40), Gravity.CENTER))
+            addView(a.image(IconDrawable("ffwd", C.TEXT, a.dp(20))), FrameLayout.LayoutParams(a.dp(20), a.dp(20), Gravity.CENTER))
+            contentDescription = "К текущему периоду"
+            visibility = if (items[start].first < 0) View.VISIBLE else View.GONE
+            click(24) { toCurrent() }
         }
-        addView(tabs(first, future), lp())
-        addView(a.line())
+        val pages = Pager(a, items.size, start, { i ->
+            val k = items[i].first
+            make(k, st.getBundle("p:$k") ?: Bundle().also { st.putBundle("p:$k", it) })
+        }) { i ->
+            st.putInt("tab", items[i].first)
+            strip.select(i)
+            jump.visibility = if (items[i].first < 0) View.VISIBLE else View.GONE
+        }
+        pager = pages
+
+        return a.col().apply {
+            addView(a.col().apply {
+                setBackgroundColor(C.CARD)
+                addView(bar, lp())
+                if (balance) {
+                    addView(a.tv("Баланс", 13f, C.SUB).apply { gravity = Gravity.CENTER }, lp())
+                    addView(a.tv(Money.show(totalBalance(wallet?.id), wallet?.currency ?: book.mainCurrency(), symbol = true), 19f, bold = true).apply { gravity = Gravity.CENTER }, lp())
+                }
+                addView(strip, lp())
+                addView(a.line())
+            }, lp())
+            addView(FrameLayout(a).apply {
+                addView(pages, FrameLayout.LayoutParams(MATCH, MATCH))
+                addView(jump, FrameLayout.LayoutParams(a.dp(48), a.dp(48), Gravity.TOP or Gravity.END).apply { setMargins(0, a.dp(4), a.dp(8), 0) })
+            }, lp(MATCH, 0, 1f))
+        }
+    }
+
+    protected fun toCurrent() { pager?.go(shown.indexOf(0)) }
+
+    /** Отступ сверху на прошлых периодах, чтобы кнопка «К текущему» не закрывала суммы. */
+    protected fun underJump(k: Int, dp: Int) = a.dp(if (k < 0) maxOf(dp, 56) else dp)
+
+    /** Лента вкладок: выбранная — по центру, переключение перекрашивает и прокручивает. */
+    private inner class Strip(names: List<String>, private var selected: Int, onClick: (Int) -> Unit) : HorizontalScrollView(a) {
+        private val row = a.row().apply { gravity = Gravity.CENTER_HORIZONTAL }
+
+        init {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            names.forEachIndexed { i, text ->
+                row.addView(a.col().apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    minimumWidth = a.dp(140)
+                    addView(a.tv(text, 14f, C.SUB, true).apply {
+                        gravity = Gravity.CENTER; minHeight = a.dp(45); setPadding(a.dp(22), 0, a.dp(22), 0)
+                    }, lp(WRAP, WRAP))
+                    addView(View(a), lp(a.dp(100), a.dp(3)))
+                    click { onClick(i) }
+                }, lp(WRAP, WRAP))
+            }
+            addView(row)
+            mark(selected, true)
+            addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) scrollTo(center(selected), 0) }
+        }
+
+        private fun mark(i: Int, on: Boolean) {
+            val cell = row.getChildAt(i) as LinearLayout
+            cell.isSelected = on
+            (cell.getChildAt(0) as android.widget.TextView).setTextColor(if (on) C.TEXT else C.SUB)
+            cell.getChildAt(1).setBackgroundColor(if (on) C.TEXT else 0)
+        }
+
+        private fun center(i: Int) = row.getChildAt(i).let { it.left + it.width / 2 - width / 2 }
+
+        fun select(i: Int) {
+            mark(selected, false)
+            selected = i
+            mark(i, true)
+            smoothScrollTo(center(i), 0)
+        }
     }
 
     protected fun chooseWallet(selected: Wallet?) {
@@ -114,7 +196,7 @@ abstract class PeriodScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         }
     })
 
-    protected fun reset() { st.remove("pos"); st.remove("off") }
+    protected fun reset() { st.keySet().filter { it.startsWith("p:") }.forEach(st::remove) }
 
     private fun label(t: PeriodType, k: Int, p: Period): String {
         val near = when (t) {
@@ -135,7 +217,7 @@ abstract class PeriodScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         }
     }
 
-    private fun tabs(first: LocalDate?, future: Boolean): View {
+    private fun items(first: LocalDate?, future: Boolean): List<Pair<Int, String>> {
         val t = type
         val items = ArrayList<Pair<Int, String>>()
         if (t == PeriodType.ALL) items += 0 to "ВСЕ ОПЕРАЦИИ"
@@ -154,32 +236,7 @@ abstract class PeriodScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             items += 0 to label(t, 0, now)
         }
         if (future) items += 1 to "ПЛАНЫ НА БУДУЩЕЕ"
-
-        val strip = a.row()
-        var selected: View? = null
-        for ((k, text) in items) {
-            val on = k == tab
-            val cell = a.col().apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                minimumWidth = a.dp(140)
-                addView(a.tv(text, 14f, if (on) C.TEXT else C.SUB, true).apply {
-                    gravity = Gravity.CENTER; minHeight = a.dp(45); setPadding(a.dp(22), 0, a.dp(22), 0)
-                }, lp(WRAP, WRAP))
-                addView(View(a).apply { setBackgroundColor(if (on) C.TEXT else 0) }, lp(a.dp(100), a.dp(3)))
-                isSelected = on
-                click { st.putInt("tab", k); reset(); a.render() }
-            }
-            if (on) selected = cell
-            strip.addView(cell, lp(WRAP, WRAP))
-        }
-        return HorizontalScrollView(a).apply {
-            isHorizontalScrollBarEnabled = false
-            isFillViewport = true
-            strip.gravity = Gravity.CENTER_HORIZONTAL
-            addView(strip)
-            // выбранная вкладка — по центру
-            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> selected?.let { s -> v.scrollTo(s.left + s.width / 2 - v.width / 2, 0) } }
-        }
+        return items
     }
 }
 
@@ -187,9 +244,8 @@ class OpsScreen(a: MainActivity, st: Bundle) : PeriodScreen(a, st) {
     override fun view(): View {
         val wallet = opsWallet()
         val first = firstDate(wallet)
-        return a.col().apply {
-            addView(head(bar(wallet), wallet, first, future = true), lp())
-            addView(txnList(lines(wallet, first), wallet?.currency ?: book.mainCurrency()), lp(MATCH, 0, 1f))
+        return periods(bar(wallet), wallet, first, future = true) { k, state ->
+            txnList(lines(wallet, first, k), wallet?.currency ?: book.mainCurrency(), state)
         }
     }
 
@@ -208,21 +264,21 @@ class OpsScreen(a: MainActivity, st: Bundle) : PeriodScreen(a, st) {
             Item(if (byCat) "Показать по операциям" else "Показать по категориям", IconDrawable(if (byCat) "note" else "box", C.TEXT, a.dp(24))) {
                 a.prefs.edit().putBoolean("opsByCat", !byCat).apply(); reset(); a.render()
             },
-            Item("Сегодня", IconDrawable("check", C.TEXT, a.dp(24))) { st.putInt("tab", 0); reset(); a.render() },
+            Item("Сегодня", IconDrawable("check", C.TEXT, a.dp(24))) { toCurrent() },
         )
         if (wallet != null) items += Item("Исправить остаток", IconDrawable("adjust", C.TEXT, a.dp(24))) { a.push("adjust") { putLong("id", wallet.id) } }
         a.sheet("Операции", items)
     }
 
-    private fun lines(wallet: Wallet?, first: LocalDate?): List<Line> {
-        val future = tab == 1
-        val period = if (future) Period.custom(minOf(today.plusDays(1), Period.MAX_DATE), Period.MAX_DATE) else period(first)
+    private fun lines(wallet: Wallet?, first: LocalDate?, k: Int): List<Line> {
+        val future = k == 1
+        val period = if (future) Period.custom(minOf(today.plusDays(1), Period.MAX_DATE), Period.MAX_DATE) else period(first, k)
         val h = Ledger.history(book.view(wallet?.id), wallet?.id, period, today)
         val days = if (future) h.days else h.days.filter { it.date <= today }
         val txns = days.flatMap { it.txns }
         val out = ArrayList<Line>(txns.size + days.size * 2 + 4)
         if (future) out += Line.Note("Операции с датой позже сегодняшней. В остаток они пока не входят.")
-        else out += Line.Custom { summary(h.inflow, h.outflow, Overview.sum(txns), wallet) }
+        else out += Line.Custom { summary(h.inflow, h.outflow, Overview.sum(txns), wallet, k) }
 
         fun gap() { out += Line.Gap }
         if (txns.isEmpty()) {
@@ -248,10 +304,10 @@ class OpsScreen(a: MainActivity, st: Bundle) : PeriodScreen(a, st) {
         return out
     }
 
-    private fun summary(inflow: Long, outflow: Long, net: Long, wallet: Wallet?): View = a.col().apply {
+    private fun summary(inflow: Long, outflow: Long, net: Long, wallet: Wallet?, k: Int): View = a.col().apply {
         val cur = wallet?.currency ?: book.mainCurrency()
         setBackgroundColor(C.CARD)
-        setPadding(a.dp(16), a.dp(24), a.dp(19), a.dp(16))
+        setPadding(a.dp(16), underJump(k, 24), a.dp(19), a.dp(16))
         fun pair(name: String, value: Long, color: Int) = a.row().apply {
             addView(a.tv(name, 16f, C.SUB), lp(0, WRAP, 1f))
             addView(a.tv(Money.show(value, cur), 16f, color))
@@ -265,7 +321,7 @@ class OpsScreen(a: MainActivity, st: Bundle) : PeriodScreen(a, st) {
             minHeight = a.dp(48)
             setPadding(a.dp(18), a.dp(8), a.dp(18), a.dp(8))
             background = a.shape(C.GREEN_DIM, 24)
-            click(24) { a.push("report") { putInt("tab", tab) } }
+            click(24) { a.push("report") { putInt("tab", k) } }
         }, lp(WRAP, WRAP).margins(a, t = 14).apply { gravity = Gravity.CENTER_HORIZONTAL })
     }
 }

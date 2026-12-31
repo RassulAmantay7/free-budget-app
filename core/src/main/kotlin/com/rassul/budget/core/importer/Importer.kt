@@ -237,16 +237,18 @@ object Importer {
             wallets[a.walletId]?.let { wallets[a.walletId] = it.copy(initial = Math.subtractExact(it.initial, a.delta)) }
         val imports = book.imports + (importId to batch.copy(cancelled = true))
         val dead = imports.values.filter { it.cancelled }.mapTo(HashSet()) { it.id }
-        val usedCats = txns.values.mapTo(HashSet()) { it.categoryId }
+        val usedCats = txns.values.mapTo(HashSet<Long?>()) { it.categoryId }.apply { book.rules.values.mapTo(this) { it.categoryId }; book.budgets.values.mapTo(this) { it.categoryId } }
         val cats = LinkedHashMap(book.categories)
         fun sweep(children: Boolean) = cats.values.filter { c ->
             c.importId in dead && c.id !in usedCats && (c.parentId != null) == children && cats.values.none { it.parentId == c.id }
         }.forEach { cats.remove(it.id) }
         sweep(true); sweep(false)
-        val usedWallets = txns.values.mapTo(HashSet()) { it.walletId }
+        val usedWallets = txns.values.mapTo(HashSet<Long?>()) { it.walletId }.apply {
+            book.rules.values.forEach { add(it.walletId); add(it.toWalletId) }; book.budgets.values.mapTo(this) { it.walletId }
+        }
         wallets.values.filter { it.importId in dead && it.id !in usedWallets && it.initial == 0L }.map { it.id }.forEach { wallets.remove(it) }
         return book.copy(wallets = wallets, categories = cats, txns = txns, keys = keys.filterValues { it.walletId in wallets },
             adjusts = book.adjusts.filterValues { it.importId != importId }, imports = imports,
-            aliases = book.aliases.filterValues { if (it.kind == null) it.targetId in wallets else it.targetId in cats })
+            aliases = book.aliases.filterValues { if (it.kind == null) it.targetId in wallets else it.targetId in cats }).prunePhotos()
     }
 }

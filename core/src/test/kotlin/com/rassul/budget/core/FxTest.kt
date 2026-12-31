@@ -85,8 +85,8 @@ class FxTest {
             listOf(8L, -333333L, 13332100L, 26664L, -667L), listOf(9L, -12345L, 13319755L, 26640L, -24L),
             listOf(9L, 7500000L, 20819755L, 41640L, 15000L), listOf(10L, -240L, 20819515L, 41639L, -1L)), rows)
         assertEquals(-25L, Fx.convert(b, -12345, c("KZT"), Fx.EUR)); assertEquals(0L, Fx.convert(b, -240, c("KZT"), Fx.EUR))
-        for ((w, want) in listOf(null to listOf(70000L, 15000L, 6011L, 78989L, 9189L, -200L), 1L to listOf(50000L, 0L, 12650L, 37350L, -2650L, -10000L),
-            2L to listOf(10000000L, 12400000L, 1580485L, 20819515L, 5919515L, 4900000L))) {
+        for ((w, want) in listOf(null to listOf(70000L, 15000L, 6011L, 78989L, 9189L, -200L), 1L to listOf(50000L, 0L, 12650L, 37350L, -12650L, 0L),
+            2L to listOf(10000000L, 12400000L, 1580485L, 20819515L, 10819515L, 0L))) {
             val h = Ledger.history(b.view(w), w, march, T); val r = Report.build(b.view(w), w, march, T, 2)
             assertEquals(want, listOf(h.opening, h.inflow, h.outflow, h.closing, r.profit, r.outside))
         }
@@ -129,7 +129,7 @@ class FxTest {
         fails("отрицательной") { b.putTransfer(1, 2, 1, 1, -1, T) }; fails("совпадать") { b.putTransfer(1, 5, 2, 1, 0, T) }; fails("Выберите") { b.putTransfer(1, 9, 1, 1, 0, T) }
         for ((x, y, z) in listOf(Triple(Money.MAX + 1, 1L, 0L), Triple(1L, Money.MAX + 1, 0L), Triple(1L, 1L, Money.MAX + 1))) fails("Слишком большая") { b.putTransfer(1, 2, x, y, z, T) }
         assertEquals(3, b.putTransfer(1, 2, Money.MAX, Money.MAX, Money.MAX, T).txns.size)
-        val own = b.putTransfer(1, 2, 1, 1, 1, T); fails("Выберите категорию") { own.addTxn(1, own.cat("Перевод"), 1, T) }
+        val own = b.putTransfer(1, 2, 1, 1, 1, T); fails("Выберите другую категорию") { own.addTxn(1, own.cat("Перевод"), 1, T) }
     }
 
     @Test fun foreignEntryAndMove() {
@@ -199,7 +199,9 @@ class FxTest {
             val h = Ledger.history(v, null, march, T); val rep = Report.build(v, null, march, T, main.exp)
             assertEquals(listOf(total(march.from.minusDays(1)), total(T)), listOf(h.opening, h.closing))
             assertEquals(moves.filter { it > 0 }.sum() to -moves.filter { it < 0 }.sum(), h.inflow to h.outflow); assertEquals(h.closing - h.opening, h.inflow - h.outflow)
-            assertEquals(ts.filter { it.excludeReport || kind(it) == Kind.ADJUST || kind(it) == Kind.TRANSFER }.sumOf { it.amount }, rep.outside)
+            // K + X + P: из переводов вне отчёта только те, у которых обе стороны в наборе (раздел 12).
+            val p = legs.groupBy { it.transferId }.values.filter { it.size == 2 }.sumOf { l -> l.sumOf { it.amount } }
+            assertEquals(rest.filter { it.excludeReport || kind(it) == Kind.ADJUST }.sumOf { it.amount } + p, rep.outside)
             assertEquals(h.closing - h.opening, rep.profit + rep.outside); assertEquals(rep.profit, rep.buckets.sumOf { it.profit })
             assertEquals(total(T), scope.sumOf { it.initial } + Overview.byMonth(past).sumOf { it.net }); assertEquals(past.sumOf { it.amount }, Overview.byCategory(past).sumOf { it.amount })
             b.txns.values.randomOrNull(r)?.let { t -> assertEquals(b.txns.filterValues { it.id != t.id && (t.transferId == null || it.transferId != t.transferId) }, b.deleteTxns(setOf(t.id)).txns) }

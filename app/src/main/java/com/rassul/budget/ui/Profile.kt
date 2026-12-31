@@ -38,6 +38,8 @@ class ProfileScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         body.addView(menuRow("ops", "Мои кошельки") { a.tab("wallets") }, lp())
         body.addView(menuRow("box", "Категории") { a.push("cats") }, lp())
         body.addView(menuRow("globe", "Валюты и курсы") { a.push("rates") }, lp())
+        body.addView(menuRow("date", "Регулярные операции") { a.push("rules") }, lp())
+        body.addView(menuRow("family", "Должники") { a.push("debts") }, lp())
         body.addView(a.line(65))
         body.addView(menuRow("import", "Импорт из Money Lover") { a.push("import") }, lp())
         body.addView(menuRow("backup", "Резервная копия") { a.push("backup") }, lp())

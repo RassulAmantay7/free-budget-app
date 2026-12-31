@@ -99,6 +99,6 @@ object Fx {
             } catch (_: BookError) { false }
             if (!done) { missing += w; wallets[w.id] = w.copy(excludeTotal = true) }
         }
-        return Total(book.copy(wallets = wallets, txns = txns), main, missing)
+        return Total(book.copy(wallets = wallets, txns = txns, source = book), main, missing)
     }
 }

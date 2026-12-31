@@ -25,7 +25,8 @@ object Report {
 
     fun build(book: Book, walletId: Long?, p: Period, today: LocalDate, exp: Int, firstDow: Int = 1): Data {
         val h = Ledger.history(book, walletId, p, today)
-        val inc = select(h, book, Kind.INCOME); val out = select(h, book, Kind.EXPENSE)
+        val kinds = Ledger.kinds(book, walletId)
+        val inc = select(h, kinds, Kind.INCOME); val out = select(h, kinds, Kind.EXPENSE)
         val buckets = split(p, firstDow).filter { it.first <= today }.map { (a, z) ->
             Bucket(a, z, Overview.sum(inc.filter { it.date in a..z }), -Overview.sum(out.filter { it.date in a..z }))
         }
@@ -37,10 +38,10 @@ object Report {
 
     /** Отчётные операции одного вида за период, не позже сегодня (docs/math.md, 9). */
     fun operations(book: Book, walletId: Long?, p: Period, kind: Kind, today: LocalDate): List<Txn> =
-        select(Ledger.history(book, walletId, p, today), book, kind)
+        select(Ledger.history(book, walletId, p, today), Ledger.kinds(book, walletId), kind)
 
-    private fun select(h: Ledger.History, book: Book, kind: Kind) = h.days.filter { it.endBalance != null }.flatMap { it.txns }
-        .filter { !it.excludeReport && book.categories[it.categoryId]?.kind == kind }
+    private fun select(h: Ledger.History, kinds: (Txn) -> Kind?, kind: Kind) = h.days.filter { it.endBalance != null }.flatMap { it.txns }
+        .filter { !it.excludeReport && kinds(it) == kind }
 
     /** Доли по родительским категориям; больше [limit] групп — последние сливаются в «Остальное» (docs/math.md, 10.2). */
     fun pie(book: Book, txns: List<Txn>, limit: Int = 6): Pie {

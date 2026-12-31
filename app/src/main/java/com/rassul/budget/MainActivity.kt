@@ -72,7 +72,26 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (today != LocalDate.now()) render()
+        if (today != LocalDate.now() || runRules()) render()
+    }
+
+    /** Записывает наступившие регулярные операции; true — что-то создано. */
+    private fun runRules(allowed: Set<Long> = emptySet()): Boolean {
+        val result = app.runRules(LocalDate.now(), allowed)
+        if (result.created > 0) frame.postDelayed({ if (!isDestroyed) snackbar("Записано регулярных операций: ${result.created}") }, 100)
+        val wait = result.issues.filter { it.ask > 0 }
+        // спрашиваем один раз в день; отказ виден на экране правил
+        if (wait.isNotEmpty() && app.askedRules != LocalDate.now()) {
+            app.askedRules = LocalDate.now()
+            frame.post {
+                if (!isDestroyed) android.app.AlertDialog.Builder(this)
+                    .setMessage("Создать операций: ${wait.sumOf { it.ask }}? Проверьте дату на телефоне")
+                    .setNegativeButton("Нет", null)
+                    .setPositiveButton("Да") { _, _ -> if (runRules(wait.mapTo(HashSet()) { it.ruleId })) render() }
+                    .show()
+            }
+        }
+        return result.created > 0
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -106,6 +125,7 @@ class MainActivity : Activity() {
 
     fun render() {
         today = LocalDate.now()
+        if (app.ranRules != today) runRules()
         var st = stack.last()
         val name = st.getString("r")!!
         if (app.book.wallets.isEmpty() && name in TABS) st = tabStates.getBundle("first") ?: route("first").also { tabStates.putBundle("first", it) }
@@ -116,6 +136,7 @@ class MainActivity : Activity() {
         content.addView(s.view())
         navHolder.removeAllViews()
         val nav = st.getString("r") in TABS
+        if (nav) content.addView(fab(), FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(16), dp(16)) })
         if (nav) navHolder.addView(navBar(st.getString("r")!!))
         bottom.setBackgroundColor(if (nav) C.NAV else C.BG)
     }
@@ -142,18 +163,18 @@ class MainActivity : Activity() {
         }
         item("home", "home", "Обзор")
         item("ops", "ops", "Операции")
-        bar.addView(FrameLayout(this).apply {
-            addView(View(context).apply {
-                background = shape(C.GREEN, 26)
-                elevation = dp(4).toFloat()
-            }, FrameLayout.LayoutParams(dp(50), dp(50), Gravity.CENTER))
-            addView(image(IconDrawable("plus", C.TEXT, dp(26))).apply { elevation = dp(5).toFloat() }, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
-            contentDescription = "Добавить операцию"
-            click(32) { push("edit") }
-        }, lp(0, dp(60), 1f))
-        item("wallets", "wallets", "Кошельки")
+        item("wallets", "purse", "Кошельки")
+        item("budgets", "budgets", "Бюджеты")
         item("profile", "profile", "Профиль")
         return bar
+    }
+
+    private fun fab(): View = FrameLayout(this).apply {
+        background = shape(C.GREEN, 28)
+        elevation = dp(6).toFloat()
+        addView(image(IconDrawable("plus", C.TEXT, dp(28))), FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+        contentDescription = "Добавить операцию"
+        click(28) { push("edit") }
     }
 
     @Deprecated("Deprecated in Java")
@@ -225,12 +246,16 @@ class MainActivity : Activity() {
         bar.addView(tv(text, 15f), lp(0, WRAP, 1f))
         if (action != null) bar.addView(link(action) { frame.removeView(bar); onAction() }.apply { setPadding(dp(12), 0, dp(12), 0) })
         snack = bar
-        val margin = dp(84) + (bottom.layoutParams?.height?.coerceAtLeast(0) ?: 0)
+        val margin = dp(if (stack.lastOrNull()?.getString("r") in TABS) 144 else 84) + (bottom.layoutParams?.height?.coerceAtLeast(0) ?: 0)
         frame.addView(bar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), margin) })
         bar.postDelayed({ frame.removeView(bar) }, 5000)
     }
 
     // --- Выбор файлов ---
+    fun pickPhoto(code: Int) = pick(
+        if (android.os.Build.VERSION.SDK_INT >= 33) Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
+        else Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), code)
+
     fun openFile(code: Int) = pick(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), code)
 
     fun createFile(name: String, code: Int) =
@@ -246,5 +271,5 @@ class MainActivity : Activity() {
         if (resultCode == RESULT_OK) screen?.onFile(requestCode, uri)
     }
 
-    companion object { private val TABS = setOf("home", "ops", "wallets", "profile") }
+    companion object { val TABS = setOf("home", "ops", "wallets", "budgets", "profile") }
 }

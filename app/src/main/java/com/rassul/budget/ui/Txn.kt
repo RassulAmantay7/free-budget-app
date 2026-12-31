@@ -5,6 +5,7 @@ import android.view.Gravity
 import android.view.View
 import com.rassul.budget.MainActivity
 import com.rassul.budget.core.ledger.Ledger
+import com.rassul.budget.core.model.Book
 import com.rassul.budget.core.model.BookError
 import com.rassul.budget.core.model.Category
 import com.rassul.budget.core.model.Kind
@@ -27,7 +28,7 @@ class TxnScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         val move = t.transferId?.let { book.transfer(it) }
         val actions = ArrayList<View>()
         if (!adjust && move?.whole != false) {
-            actions += a.iconBtn("copy", "Копировать") { a.push("edit") { putLong("copy", t.id) } }
+            if (t.person == null) actions += a.iconBtn("copy", "Копировать") { a.push("edit") { putLong("copy", t.id) } }
             actions += a.iconBtn("edit", "Изменить") { a.push("edit") { putLong("id", t.id) } }
         }
         actions += a.iconBtn("trash", "Удалить") { delete(t) }
@@ -52,6 +53,12 @@ class TxnScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         fun money(x: Txn) = unsigned(x.amount, book.currencyOf(x), true)
         fun note() { if (t.note.isNotEmpty()) row(small("note"), a.tv(t.note).apply { setTextIsSelectable(true) }) }
         fun date() = row(small("date"), a.tv("${t.date.long()}, ${t.date.weekday(today)}"))
+        fun regular() {
+            val rule = t.ruleId ?: return
+            if (rule !in book.rules) row(small("updown"), a.tv("Регулярная операция"))
+            else body.addView(a.link("Регулярная операция") { a.push("rule") { putLong("id", rule) } }
+                .apply { gravity = Gravity.CENTER_VERTICAL; setPadding(a.dp(56), 0, 0, 0) }, lp())
+        }
 
         if (move != null) {
             val out = move.out
@@ -72,8 +79,10 @@ class TxnScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             move.fee?.let { pair("Комиссия", money(it)) }
             date()
             note()
+            regular()
         } else {
-            head(cat, cat?.let { Ledger.categoryPath(book, it) } ?: "?", if (t.amount < 0) "Расход" else "Доход")
+            if (t.person != null) head(cat, t.person!!, if (t.amount < 0) "Дал в долг" else "Вернули долг")
+            else head(cat, cat?.let { Ledger.categoryPath(book, it) } ?: "?", if (t.amount < 0) "Расход" else "Доход")
             big(money(t), amountColor(t.amount))
             t.orig?.let { o ->
                 val c = book.currencyOf(t)
@@ -84,20 +93,33 @@ class TxnScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             date()
             row(a.image(walletIcon(wallet, 28)).apply { scaleType = android.widget.ImageView.ScaleType.CENTER }, a.tv(wallet?.name ?: "?"))
             if (t.excludeReport) row(small("eyeoff"), a.tv("Не учитывается в отчёте"))
+            regular()
             if (adjust) body.addView(a.tv("Корректировку остатка можно только удалить.", 13f, C.SUB).apply { setPadding(0, a.dp(8), 0, 0) }, lp())
         }
         return page(a.topBar(if (move != null) "Перевод" else "Операция", { a.pop() }, *actions.toTypedArray()), body)
     }
 
-    private fun delete(t: Txn) {
-        val old = book
-        val after = a.app.change { it.deleteTxns(setOf(t.id)) }
-        a.pop()
-        a.snackbar(if (t.transferId != null) "Перевод удалён" else "Операция удалена", "Отменить") {
-            try {
-                a.app.change { if (it === after) old else throw BookError("Отменить уже нельзя: после удаления были другие изменения") }
-                a.render()
-            } catch (e: BookError) { a.message(e.message!!) }
-        }
+    private fun delete(t: Txn) =
+        removeWithUndo(if (t.transferId != null) "Перевод удалён" else "Операция удалена") { it.deleteTxns(setOf(t.id)) }
+}
+
+/** Удалить, уйти с экрана и предложить «Отменить»: отмена — это запись прежнего снимка. */
+fun Screen.removeWithUndo(text: String, remove: (Book) -> Book) {
+    val old = book
+    val after = a.app.change(remove)
+    a.pop()
+    a.snackbar(text, "Отменить") {
+        try {
+            a.app.change { if (it === after) old else throw BookError("Отменить уже нельзя: после удаления были другие изменения") }
+            a.render()
+        } catch (e: BookError) { a.message(e.message!!) }
     }
+}
+
+/** Пустой экран: короткое объяснение и кнопка. */
+fun Screen.emptyState(text: String, button: String, f: () -> Unit): View = a.col().apply {
+    gravity = Gravity.CENTER_HORIZONTAL
+    setPadding(a.dp(24), a.dp(48), a.dp(24), a.dp(24))
+    addView(a.tv(text, 15f, C.SUB).apply { gravity = Gravity.CENTER }, lp().margins(a, b = 20))
+    addView(a.button(button, f = f), lp(WRAP, WRAP))
 }

@@ -36,6 +36,22 @@ object Ledger {
         return s
     }
 
+    /**
+     * Вид операции в отчёте набора (docs/math.md, 12). Перевод с кошелька вне набора — доход, на него — расход,
+     * внутри набора — TRANSFER. Знак берётся из исходной книги: приведённая сумма бывает нулевой.
+     */
+    fun kinds(book: Book, walletId: Long?): (Txn) -> Kind? {
+        val ids = scope(book, walletId).mapTo(HashSet()) { it.id }
+        val seen = HashSet<Long>(); val inside = HashSet<Long>()
+        for (t in book.txns.values) if (t.transferId != null && t.walletId in ids && book.categories[t.categoryId]?.kind == Kind.TRANSFER)
+            if (!seen.add(t.transferId)) inside += t.transferId
+        val raw = (book.source ?: book).txns
+        return { t ->
+            val k = book.categories[t.categoryId]?.kind
+            if (k != Kind.TRANSFER || t.transferId in inside) k else if ((raw[t.id] ?: t).amount > 0) Kind.INCOME else Kind.EXPENSE
+        }
+    }
+
     fun history(book: Book, walletId: Long?, p: Period, today: LocalDate): History {
         val scope = scope(book, walletId)
         val ids = scope.mapTo(HashSet()) { it.id }
@@ -45,12 +61,13 @@ object Ledger {
         fun move(x: Long) { if (x > 0) inflow = Math.addExact(inflow, x) else outflow = Math.subtractExact(outflow, x) }
         // Перевод внутри набора — одно движение: остаётся только курсовая разница (docs/math.md, 11.3).
         val inside = HashMap<Long, Long>()
+        val kind = kinds(book, walletId)
         for (t in list) {
             if (t.date > today) continue
             if (t.transferId != null && book.categories[t.categoryId]?.kind == Kind.TRANSFER) inside.merge(t.transferId, t.amount, Math::addExact)
             else move(t.amount)
             if (t.excludeReport) continue
-            when (book.categories[t.categoryId]?.kind) {
+            when (kind(t)) {
                 Kind.INCOME -> income = Math.addExact(income, t.amount)
                 Kind.EXPENSE -> expense = Math.subtractExact(expense, t.amount)
                 else -> {}

@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.os.Bundle
 import android.text.InputType
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -13,6 +14,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.rassul.budget.MainActivity
+import com.rassul.budget.core.ledger.Debts
+import com.rassul.budget.core.model.Fx
 import com.rassul.budget.core.model.Book
 import com.rassul.budget.core.model.BookError
 import com.rassul.budget.core.model.Kind
@@ -24,8 +27,9 @@ import java.time.LocalDate
 /** Сумма выражением без разделителей тысяч — для поля калькулятора. */
 fun expression(units: Long, c: Currency): String = Money.show(units, c).replace(",", "")
 
-/** Индекс переключателя формы: 0 — расход, 1 — доход, [MOVE] — перевод. */
-private const val MOVE = 2
+/** Индекс переключателя формы: 0 — расход, 1 — доход, [MOVE] — перевод, [DEBT] — долг. */
+internal const val MOVE = 2
+internal const val DEBT = 3
 
 /** Начальное состояние формы: новая операция, копия или правка. */
 private fun initForm(a: MainActivity, st: Bundle) {
@@ -42,6 +46,15 @@ private fun initForm(a: MainActivity, st: Bundle) {
     st.putLong("wallet", from)
     st.putLong("date", (if (id != 0L) source!!.date else today).toEpochDay())
     st.putString("note", source?.note ?: "")
+    source?.person?.let { person ->
+        val (x, c) = Debts.entered(book, source)
+        st.putInt("kind", DEBT)
+        st.putString("name", person)
+        st.putBoolean("back", book.categories[source.categoryId]?.systemKey == Book.BACK_KEY)
+        st.putString("entry", c.code)
+        st.putString("expr", expression(x, c))
+        return
+    }
     fun put(key: String, x: Long, walletId: Long) =
         st.putString(key, expression(Math.abs(x), book.wallets[walletId]?.currency ?: book.mainCurrency()))
     if (move != null) {
@@ -64,12 +77,16 @@ private fun initForm(a: MainActivity, st: Bundle) {
     st.putLong("seenCat", st.getLong("cat"))
     st.putBoolean("excl", source?.excludeReport ?: false)
     st.putBoolean("more", source?.excludeReport ?: false)
-    if (st.getInt("kind") != MOVE) st.putInt("kind", if (book.categories[st.getLong("cat")]?.kind == Kind.INCOME) 1 else 0)
+    if (st.getInt("kind") < MOVE) st.putInt("kind", if (book.categories[st.getLong("cat")]?.kind == Kind.INCOME) 1 else 0)
 }
 
 fun formScreen(a: MainActivity, st: Bundle): Screen {
     initForm(a, st)
-    return if (st.getInt("kind") == MOVE) TransferScreen(a, st) else EditScreen(a, st)
+    return when (st.getInt("kind")) {
+        MOVE -> TransferScreen(a, st)
+        DEBT -> DebtFormScreen(a, st)
+        else -> EditScreen(a, st)
+    }
 }
 
 /** Общее для форм: переключатель, калькулятор, заметка, дата, ошибки. Всё введённое — в [st]. */
@@ -84,18 +101,33 @@ abstract class FormScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     private var save: TextView? = null
     private var padView: View? = null
 
+    protected val walletCurrency get() = wallet?.currency ?: book.mainCurrency()
+    /** Валюта суммы: выбранная или, пока не выбирали, валюта кошелька. */
+    protected val entry get() = st.getString("entry")?.let(Currency::of) ?: walletCurrency
+
     /** Валюта поля суммы [key]. */
-    protected abstract fun currency(key: String): Currency
+    protected open fun currency(key: String): Currency = entry
     /** Перерисовать суммы и доступность «Сохранить». */
     protected abstract fun refresh()
     /** Записать в базу; BookError показывается у поля [errorKey]. */
     protected abstract fun submit()
-    protected abstract fun errorKey(message: String): String
+    protected open fun errorKey(message: String) = when {
+        "курс" in message || "сумм" in message.lowercase() -> "amount"
+        "кошел" in message.lowercase() -> "wallet"
+        "категор" in message.lowercase() -> "category"
+        "Дата" in message -> "date"
+        else -> "other"
+    }
+    /** Что сделать после удачной записи. */
+    protected open fun done() {
+        a.prefs.edit().putLong("lastWallet", st.getLong("wallet")).apply()
+        a.pop()
+    }
     /** Поле заполнено программой: первая цифра заменяет предложенное. */
     protected open fun suggested(key: String) = false
     protected open fun typed(key: String) {}
 
-    protected fun title(new: String, edit: String) = a.topBar(if (id == 0L) new else edit, { a.pop() }, close = true)
+    protected fun title(new: String, edit: String, vararg actions: View) = a.topBar(if (id == 0L) new else edit, { a.pop() }, *actions, close = true)
 
     protected fun card() = a.col().apply { background = a.shape(C.CARD, 6); setPadding(0, a.dp(2), 0, a.dp(2)) }
 
@@ -203,13 +235,12 @@ abstract class FormScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         else column.addView(a.link("ДОБАВИТЬ ДЕТАЛИ") { st.putBoolean("more", true); a.render() }.apply { contentDescription = "Добавить детали" }, lp().margins(a, t = 6))
     }
 
-    /** Переключатель «Расход | Доход | Перевод»: пилюля 34 dp в области касания 48 dp. При правке вид перевода не меняется. */
-    protected fun segments(): View {
-        val names = listOf("Расход", "Доход", "Перевод").let { if (id == 0L) it else it.take(2) }
+    /** Переключатель-пилюля: 34 dp в области касания 48 dp. Подписи уменьшаются, если не помещаются. */
+    protected fun segments(names: List<String>, selected: Int, onSelect: (Int) -> Unit): View {
         val r = a.dp(17).toFloat()
         val box = a.row().apply { setPadding(a.dp(16), 0, a.dp(16), 0) }
         names.forEachIndexed { i, text ->
-            val on = i == st.getInt("kind")
+            val on = i == selected
             val left = if (i == 0) r else 0f
             val right = if (i == names.lastIndex) r else 0f
             val shape = GradientDrawable().apply {
@@ -219,22 +250,103 @@ abstract class FormScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             }
             box.addView(a.tv(text, 15f, C.TEXT, on).apply {
                 gravity = Gravity.CENTER
-                minHeight = a.dp(48)
                 maxLines = 1
+                setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, TypedValue.COMPLEX_UNIT_SP)
                 background = InsetDrawable(shape, 0, a.dp(7), 0, a.dp(7))
-                setPadding(0, 0, 0, 0)
+                setPadding(a.dp(3), 0, a.dp(3), 0)
                 isSelected = on
-                click(17) {
-                    st.putInt("kind", i)
-                    if (i == MOVE || st.getString("pad") != "expr") st.remove("pad") // калькулятор суммы остаётся открытым
-                    if (i != MOVE && book.categories[st.getLong("cat")]?.kind != (if (i == 1) Kind.INCOME else Kind.EXPENSE)) {
-                        st.putLong("cat", 0); st.putLong("seenCat", 0)
-                    }
-                    a.render()
-                }
-            }, lp(0, WRAP, 1f))
+                click(17) { onSelect(i) }
+            }, lp(0, a.dp(48), 1f))
         }
         return box
+    }
+
+    /** «Расход | Доход | Перевод | Долг». При правке расхода и дохода перевод и долг недоступны. */
+    protected fun kindSegments(): View {
+        val names = listOf("Расход", "Доход", "Перевод", "Долг").let { if (id == 0L) it else it.take(2) }
+        return segments(names, st.getInt("kind")) { i ->
+            st.putInt("kind", i)
+            if (i >= MOVE || st.getString("pad") != "expr") st.remove("pad") // калькулятор суммы остаётся открытым
+            if (i < MOVE) dropCategory(i)
+            a.render()
+        }
+    }
+
+    protected fun dropCategory(kind: Int) {
+        if (book.categories[st.getLong("cat")]?.kind != (if (kind == 1) Kind.INCOME else Kind.EXPENSE)) {
+            st.putLong("cat", 0); st.putLong("seenCat", 0)
+        }
+    }
+
+    /** Вид операции следует за выбранной категорией; после выбора при пустой сумме открывается калькулятор. */
+    protected fun syncCategory() {
+        val c = book.categories[st.getLong("cat")] ?: return
+        st.putInt("kind", if (c.kind == Kind.INCOME) 1 else 0)
+        if (st.getLong("seenCat") != c.id) {
+            st.putLong("seenCat", c.id)
+            if (expr("expr").isEmpty()) st.putString("pad", "expr")
+        }
+    }
+
+    protected fun walletRow(form: LinearLayout) {
+        val w = wallet
+        form.addView(row(52, center(IconDrawable("purse", C.TEXT, a.dp(24))), a.tv(w?.name ?: "Выберите кошелёк", 16f), "Кошелёк: ${w?.name ?: "не выбран"}") {
+            a.sheet("Кошелёк", book.ordered().filter { !it.archived || it.id == w?.id }.map { x ->
+                Item(x.name, walletIcon(x), x.currency.code, x.id == w?.id) { st.putLong("wallet", x.id); a.render() }
+            })
+        }, lp())
+        form.addView(error("wallet"))
+    }
+
+    /** Сумма с выбором валюты; [pick] = false — валюта задана заранее. */
+    protected fun moneyRow(form: LinearLayout, pick: Boolean = true) {
+        form.addView(amountRow("expr", badge(entry, if (pick) ::chooseCurrency else null)), lp())
+        form.addView(error("amount"))
+    }
+
+    protected fun categoryRow(form: LinearLayout, open: () -> Unit) {
+        val cat = book.categories[st.getLong("cat")]
+        form.addView(row(64, center(if (cat != null) catIcon(cat, 32) else CircleIcon("", 0xFFCCCCCC.toInt(), a.dp(32)).blank()),
+            a.tv(cat?.name ?: "Выберите категорию", 22f, if (cat == null) C.SUB else C.TEXT),
+            "Категория: ${cat?.name ?: "не выбрана"}", open), lp())
+        form.addView(error("category"))
+    }
+
+    /** Строка «подпись над значением», по нажатию — выбор. */
+    protected fun labelRow(icon: String, label: String, value: String, f: () -> Unit) =
+        row(60, center(IconDrawable(icon, C.TEXT, a.dp(22))), a.col().apply {
+            addView(a.tv(label, 13f, C.SUB))
+            addView(a.tv(value, 16f))
+        }, "$label: $value", f)
+
+    private fun chooseCurrency() {
+        val names = mapOf("EUR" to "Евро", "USD" to "Доллар", "KZT" to "Тенге")
+        val list = (Fx.CHOICE + walletCurrency + entry).distinct()
+        a.sheet("Валюта суммы", list.map { c ->
+            Item(listOfNotNull(names[c.code] ?: c.code, symbol(c).takeIf { it != c.code }).joinToString(" "), sub = c.code, checked = c == entry) {
+                st.putString("entry", c.code); a.render()
+            }
+        })
+    }
+
+    /** Сколько запишется в кошелёк, если сумма в другой валюте (docs/math.md, 11.4). */
+    protected fun converted(units: Long?): Info? {
+        val from = entry
+        val to = walletCurrency
+        if (from == to) return null
+        book.noRate(from, to)?.let { return noCurrency(it) }
+        if (units == null) return null
+        val old = book.txns[id]
+        val saved = old?.orig?.takeIf { it.amount == units && it.currency == from && book.wallets[old.walletId]?.currency == to }
+        val x = try {
+            if (saved != null) Math.abs(old.amount) else Fx.convert(book, units, from, to)!!
+        } catch (e: BookError) { return Info(e.message!!, true) }
+        val rate = saved?.rate ?: Fx.shown(book, from, to)!!
+        return Info("≈ ${Money.show(x, to, symbol = true)} по курсу ${rateText(from, to, rate)}")
+    }
+
+    protected fun excludeToggle(): View = a.toggle("Не учитывать в отчёте", st.getBoolean("excl")) { st.putBoolean("excl", it) }.apply {
+        setBackgroundColor(C.CARD); setPadding(a.dp(16), 0, a.dp(16), 0)
     }
 
     private fun dateRow(): View = a.row().apply {
@@ -260,12 +372,14 @@ abstract class FormScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         addView(step("right", "Следующий день", 1), lp(a.dp(48), a.dp(48)))
     }
 
-    /** Экран формы: [form] — карточка (заметка и дата добавляются здесь), [extra] — под ней. */
-    protected fun layout(bar: View, form: LinearLayout, extra: (LinearLayout) -> Unit): View {
+    /** Экран формы: [form] — карточка (при [dated] сюда добавляются заметка и дата), [extra] — под ней. */
+    protected fun layout(bar: View, form: LinearLayout, dated: Boolean = true, extra: (LinearLayout) -> Unit): View {
         val land = a.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        form.addView(noteRow(), lp())
-        form.addView(dateRow(), lp())
-        form.addView(error("date"))
+        if (dated) {
+            form.addView(noteRow(), lp())
+            form.addView(dateRow(), lp())
+            form.addView(error("date"))
+        }
         val column = a.col().apply {
             setPadding(0, a.dp(12), 0, a.dp(8))
             addView(form, lp())
@@ -302,7 +416,7 @@ abstract class FormScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         return root
     }
 
-    private fun openPad(key: String) {
+    protected fun openPad(key: String) {
         if (st.getString("pad") != key) st.putBoolean("fresh", suggested(key))
         st.putString("pad", key)
         a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
@@ -310,7 +424,7 @@ abstract class FormScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         showPad() // без перерисовки: иначе поле заметки потеряло бы фокус
     }
 
-    private fun closePad() {
+    protected fun closePad() {
         if (st.getString("pad") == null) return
         st.remove("pad")
         showPad()
@@ -386,87 +500,24 @@ abstract class FormScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             (errors[errorKey(m)] ?: errors.getValue("other")).apply { text = m; visibility = View.VISIBLE }
             return
         }
-        a.prefs.edit().putLong("lastWallet", st.getLong("wallet")).apply()
-        a.pop()
+        done()
     }
 }
 
 /** Ввод и правка расхода и дохода. */
 class EditScreen(a: MainActivity, st: Bundle) : FormScreen(a, st) {
     private val kind get() = if (st.getInt("kind") == 1) Kind.INCOME else Kind.EXPENSE
-    private val walletCurrency get() = wallet?.currency ?: book.mainCurrency()
-    /** Валюта суммы: выбранная или, пока не выбирали, валюта кошелька. */
-    private val entry get() = st.getString("entry")?.let(Currency::of) ?: walletCurrency
-
-    /** Вид операции следует за выбранной категорией; после выбора при пустой сумме открывается калькулятор. */
-    private fun syncCategory() {
-        val c = book.categories[st.getLong("cat")] ?: return
-        st.putInt("kind", if (c.kind == Kind.INCOME) 1 else 0)
-        if (st.getLong("seenCat") != c.id) {
-            st.putLong("seenCat", c.id)
-            if (expr("expr").isEmpty()) st.putString("pad", "expr")
-        }
-    }
-
-    override fun currency(key: String) = entry
 
     override fun view(): View {
         syncCategory()
         val form = card()
-        form.addView(segments(), lp())
-
-        val w = wallet
-        form.addView(row(52, center(IconDrawable("purse", C.TEXT, a.dp(24))), a.tv(w?.name ?: "Выберите кошелёк", 16f), "Кошелёк: ${w?.name ?: "не выбран"}") {
-            a.sheet("Кошелёк", book.ordered().filter { !it.archived || it.id == w?.id }.map { x ->
-                Item(x.name, walletIcon(x), x.currency.code, x.id == w?.id) { st.putLong("wallet", x.id); a.render() }
-            })
-        }, lp())
-        form.addView(error("wallet"))
-
-        form.addView(amountRow("expr", badge(entry, ::chooseCurrency)), lp())
-        form.addView(error("amount"))
-
-        val cat = book.categories[st.getLong("cat")]
-        form.addView(row(64, center(if (cat != null) catIcon(cat, 32) else CircleIcon("", 0xFFCCCCCC.toInt(), a.dp(32)).blank()),
-            a.tv(cat?.name ?: "Выберите категорию", 22f, if (cat == null) C.SUB else C.TEXT),
-            "Категория: ${cat?.name ?: "не выбрана"}") {
-            a.push("cats") { putBoolean("pick", true); putInt("kind", st.getInt("kind")) }
-        }, lp())
-        form.addView(error("category"))
-
+        form.addView(kindSegments(), lp())
+        walletRow(form)
+        moneyRow(form)
+        categoryRow(form) { a.push("cats") { putBoolean("pick", true); putInt("kind", st.getInt("kind")) } }
         return layout(title("Добавить операцию", "Изменить операцию"), form) { column ->
-            details(column) {
-                a.toggle("Не учитывать в отчёте", st.getBoolean("excl")) { st.putBoolean("excl", it) }.apply {
-                    setBackgroundColor(C.CARD); setPadding(a.dp(16), 0, a.dp(16), 0)
-                }
-            }
+            details(column) { excludeToggle() }
         }
-    }
-
-    private fun chooseCurrency() {
-        val names = mapOf("EUR" to "Евро", "USD" to "Доллар", "KZT" to "Тенге")
-        val list = (com.rassul.budget.core.model.Fx.CHOICE + walletCurrency + entry).distinct()
-        a.sheet("Валюта суммы", list.map { c ->
-            Item(listOfNotNull(names[c.code] ?: c.code, symbol(c).takeIf { it != c.code }).joinToString(" "), sub = c.code, checked = c == entry) {
-                st.putString("entry", c.code); a.render()
-            }
-        })
-    }
-
-    /** Сколько запишется в кошелёк, если сумма в другой валюте (docs/math.md, 11.4). */
-    private fun converted(units: Long?): Info? {
-        val from = entry
-        val to = walletCurrency
-        if (from == to) return null
-        book.noRate(from, to)?.let { return noCurrency(it) }
-        if (units == null) return null
-        val old = book.txns[id]
-        val saved = old?.orig?.takeIf { it.amount == units && it.currency == from && book.wallets[old.walletId]?.currency == to }
-        val x = try {
-            if (saved != null) Math.abs(old.amount) else com.rassul.budget.core.model.Fx.convert(book, units, from, to)!!
-        } catch (e: BookError) { return Info(e.message!!, true) }
-        val rate = saved?.rate ?: com.rassul.budget.core.model.Fx.shown(book, from, to)!!
-        return Info("≈ ${Money.show(x, to, symbol = true)} по курсу ${rateText(from, to, rate)}")
     }
 
     override fun refresh() {
@@ -487,19 +538,11 @@ class EditScreen(a: MainActivity, st: Bundle) : FormScreen(a, st) {
             if (id == 0L) it.addTxn(w, c, units, date, note, excl, entry) else it.editTxn(id, w, c, units, date, note, excl, entry)
         }
     }
-
-    override fun errorKey(message: String) = when {
-        "курс" in message || "сумм" in message.lowercase() -> "amount"
-        "кошел" in message.lowercase() -> "wallet"
-        "категор" in message.lowercase() -> "category"
-        "Дата" in message -> "date"
-        else -> "other"
-    }
 }
 
 /** Первая из валют без курса. */
 fun Book.noRate(vararg list: Currency): Currency? =
-    list.firstOrNull { it != com.rassul.budget.core.model.Fx.EUR && com.rassul.budget.core.model.Fx.shown(this, it, com.rassul.budget.core.model.Fx.EUR) == null }
+    list.firstOrNull { it != Fx.EUR && Fx.shown(this, it, Fx.EUR) == null }
 
 /** «1 $ = 0.943756 €». */
 fun rateText(from: Currency, to: Currency, rate: String) = "1 ${symbol(from)} = $rate ${symbol(to)}"

@@ -3,6 +3,7 @@ package com.rassul.budget.ui
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.widget.LinearLayout
 import com.rassul.budget.MainActivity
 import com.rassul.budget.core.model.BookError
 import com.rassul.budget.core.model.Fx
@@ -11,41 +12,32 @@ import com.rassul.budget.core.money.Calculator
 import com.rassul.budget.core.money.Money
 
 /**
- * Перевод между кошельками: «wallet» → «to», суммы «expr» (списать), «expr2» (зачислить, при разных валютах) и «fee».
+ * Поля перевода: «wallet» → «to», суммы «expr» (списать), «expr2» (зачислить, при разных валютах) и «fee».
  * «manual» — код валюты, в которой сумму зачисления ввели сами; пока его нет, она считается по курсу.
+ * Общее для перевода и регулярной операции.
  */
-class TransferScreen(a: MainActivity, st: Bundle) : FormScreen(a, st) {
-    private val to get() = book.wallets[st.getLong("to")]
-    private val cross get() = wallet != null && to != null && wallet!!.currency != to!!.currency
-    private val manual get() = st.getString("manual") != null && st.getString("manual") == to?.currency?.code
+abstract class MoveForm(a: MainActivity, st: Bundle) : FormScreen(a, st) {
+    protected open val moving get() = true
+    protected val to get() = book.wallets[st.getLong("to")]
+    protected val cross get() = wallet != null && to != null && wallet!!.currency != to!!.currency
+    protected val manual get() = st.getString("manual") != null && st.getString("manual") == to?.currency?.code
 
-    override fun currency(key: String) = (if (key == "expr2") to else wallet)?.currency ?: book.mainCurrency()
+    override fun currency(key: String) = if (!moving) entry else (if (key == "expr2") to else wallet)?.currency ?: book.mainCurrency()
 
     private fun usable(keep: Long) = book.ordered().filter { !it.archived || it.id == keep }
 
-    override fun view(): View {
+    /** Два кошелька и суммы; false — второго кошелька нет, вместо полей показано приглашение. */
+    protected fun moveFields(form: LinearLayout): Boolean {
         if (to == null || st.getLong("to") == st.getLong("wallet"))
             st.putLong("to", usable(0).firstOrNull { it.id != st.getLong("wallet") }?.id ?: 0)
-        val bar = title("Добавить перевод", "Изменить перевод")
-        val form = card()
-        if (id == 0L) form.addView(segments(), lp())
         val from = wallet
         val target = to
-        if (from == null || target == null) return a.col().apply {
-            addView(bar, lp())
-            addView(a.col().apply {
-                setPadding(0, a.dp(12), 0, 0)
-                addView(form.apply {
-                    addView(a.tv("Для перевода нужен второй кошелёк", 16f, C.SUB).apply { gravity = Gravity.CENTER; setPadding(a.dp(16), a.dp(28), a.dp(16), a.dp(16)) }, lp())
-                    addView(a.button("Добавить кошелёк") { a.push("wallet") }, lp().margins(a, 16, 0, 16, 16))
-                }, lp())
-            }, lp())
+        if (from == null || target == null) {
+            form.addView(a.tv("Для перевода нужен второй кошелёк", 16f, C.SUB).apply { gravity = Gravity.CENTER; setPadding(a.dp(16), a.dp(28), a.dp(16), a.dp(16)) }, lp())
+            form.addView(a.button("Добавить кошелёк") { a.push("wallet") }, lp().margins(a, 16, 0, 16, 16))
+            return false
         }
-
-        fun walletRow(label: String, key: String, w: Wallet) = row(60, center(IconDrawable("purse", C.TEXT, a.dp(24))), a.col().apply {
-            addView(a.tv(label, 13f, C.SUB))
-            addView(a.tv(w.name, 16f))
-        }, "$label: ${w.name}") { choose(label, key) }
+        fun walletRow(label: String, key: String, w: Wallet) = labelRow("purse", label, w.name) { choose(label, key) }
         form.addView(a.row().apply {
             addView(a.col().apply {
                 addView(walletRow("С кошелька", "wallet", from), lp())
@@ -61,16 +53,13 @@ class TransferScreen(a: MainActivity, st: Bundle) : FormScreen(a, st) {
         form.addView(amountRow("expr", badge(from.currency), if (cross) "Списать" else "Сумма"), lp())
         form.addView(error("amount"))
         if (cross) form.addView(amountRow("expr2", badge(target.currency), "Зачислится"), lp())
+        return true
+    }
 
-        return layout(bar, form) { column ->
-            details(column) {
-                a.col().apply {
-                    setBackgroundColor(C.CARD)
-                    addView(amountRow("fee", badge(from.currency), "Комиссия", 22f), lp())
-                    addView(error("fee"))
-                }
-            }
-        }
+    protected fun feeBox(): View = a.col().apply {
+        setBackgroundColor(C.CARD)
+        addView(amountRow("fee", badge(walletCurrency), "Комиссия", 22f), lp())
+        addView(error("fee"))
     }
 
     private fun choose(title: String, key: String) {
@@ -114,8 +103,9 @@ class TransferScreen(a: MainActivity, st: Bundle) : FormScreen(a, st) {
         }
     }
 
-    override fun refresh() {
-        if (wallet == null || to == null) return
+    /** Перерисовать суммы перевода; true — можно сохранять. */
+    protected fun refreshMove(): Boolean {
+        if (wallet == null || to == null) return false
         show("expr", if (cross) "Списать" else "Сумма", C.TEXT, calcInfo("expr"))
         var into = units
         if (cross) {
@@ -129,25 +119,44 @@ class TransferScreen(a: MainActivity, st: Bundle) : FormScreen(a, st) {
         val commission = eval("fee", true)
         val negative = commission is Calculator.Ok && commission.units < 0
         show("fee", "Комиссия", C.RED, if (negative) Info("Комиссия не может быть отрицательной", true) else calcInfo("fee", commission))
-        saveEnabled(units != null && into != null && fee() != null)
+        return units != null && into != null && fee() != null
     }
 
-    override fun submit() {
+    protected class Sums(val out: Long, val into: Long, val fee: Long)
+
+    protected fun sums(): Sums {
         val out = units ?: throw BookError("Введите сумму")
         val into = if (cross) (eval("expr2") as? Calculator.Ok)?.units ?: throw BookError("Введите сумму зачисления") else out
-        val fee = fee() ?: throw BookError("Проверьте сумму комиссии")
-        val from = st.getLong("wallet")
-        val target = st.getLong("to")
-        val note = st.getString("note", "")
-        a.app.change { it.putTransfer(from, target, out, into, fee, date, note, it.txns[id]?.transferId) }
+        return Sums(out, into, fee() ?: throw BookError("Проверьте сумму комиссии"))
     }
 
     override fun errorKey(message: String) = when {
         "комисси" in message.lowercase() -> "fee"
         "с которого" in message -> "from"
         "на который" in message || "разных" in message -> "to"
-        "сумм" in message.lowercase() -> "amount"
-        "Дата" in message -> "date"
-        else -> "other"
+        else -> super.errorKey(message)
+    }
+}
+
+class TransferScreen(a: MainActivity, st: Bundle) : MoveForm(a, st) {
+    override fun view(): View {
+        val form = card()
+        if (id == 0L) form.addView(kindSegments(), lp())
+        val bar = title("Добавить перевод", "Изменить перевод")
+        if (!moveFields(form)) return a.col().apply {
+            addView(bar, lp())
+            addView(form, lp().margins(a, t = 12))
+        }
+        return layout(bar, form) { column -> details(column, ::feeBox) }
+    }
+
+    override fun refresh() { if (wallet != null && to != null) saveEnabled(refreshMove()) }
+
+    override fun submit() {
+        val s = sums()
+        val from = st.getLong("wallet")
+        val target = st.getLong("to")
+        val note = st.getString("note", "")
+        a.app.change { it.putTransfer(from, target, s.out, s.into, s.fee, date, note, it.txns[id]?.transferId) }
     }
 }

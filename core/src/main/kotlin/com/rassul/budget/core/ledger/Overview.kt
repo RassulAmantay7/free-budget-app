@@ -31,11 +31,12 @@ object Overview {
     fun trend(book: Book, walletId: Long?, today: LocalDate, exp: Int): Trend {
         val ids = Ledger.scope(book, walletId).also(Ledger::oneCurrency).mapTo(HashSet()) { it.id }
         val seen = book.txns.values.filter { it.walletId in ids && it.date <= today }
+        val kindOf = Ledger.kinds(book, walletId)
         val now = YearMonth.from(today)
         val first = seen.minOfOrNull { it.date }?.let { YearMonth.from(it) }
         val past = (1L..3L).map { now.minusMonths(it) }.filter { first != null && it >= first }
         fun line(kind: Kind): Line {
-            val byMonth = seen.filter { !it.excludeReport && book.categories[it.categoryId]?.kind == kind }.groupBy { YearMonth.from(it.date) }
+            val byMonth = seen.filter { !it.excludeReport && kindOf(it) == kind }.groupBy { YearMonth.from(it.date) }
             fun cumulative(m: YearMonth, upTo: Int): List<Long> {
                 val day = LongArray(32)
                 for (t in byMonth[m].orEmpty()) day[t.date.dayOfMonth] = Math.addExact(day[t.date.dayOfMonth], if (kind == Kind.EXPENSE) Math.negateExact(t.amount) else t.amount)
@@ -85,9 +86,10 @@ object Overview {
     /** Крупнейшие расходы; подкатегории складываются в родителя (docs/math.md, 9.2). */
     fun top(book: Book, walletId: Long?, type: PeriodType, today: LocalDate, count: Int = 3): Top {
         val ids = Ledger.scope(book, walletId).also(Ledger::oneCurrency).mapTo(HashSet()) { it.id }
+        val kindOf = Ledger.kinds(book, walletId)
         val p = Period.of(type, today)
         val list = book.txns.values.filter {
-            it.walletId in ids && it.date >= p.from && it.date <= today && !it.excludeReport && book.categories[it.categoryId]?.kind == Kind.EXPENSE
+            it.walletId in ids && it.date >= p.from && it.date <= today && !it.excludeReport && kindOf(it) == Kind.EXPENSE
         }
         val total = list.fold(0L) { a, t -> Math.subtractExact(a, t.amount) }
         if (total == 0L) return Top(0, emptyList()) // в том числе когда все суммы стали нулём после пересчёта валют

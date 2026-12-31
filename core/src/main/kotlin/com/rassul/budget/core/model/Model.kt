@@ -1,6 +1,7 @@
 package com.rassul.budget.core.model
 
 import com.rassul.budget.core.money.Currency
+import com.rassul.budget.core.period.PeriodType
 import java.time.LocalDate
 
 /** Вид категории. ADJUST («Корректировка») и TRANSFER («Перевод») — служебные, в доход и расход не входят. */
@@ -28,7 +29,27 @@ data class Txn(
     val id: Long, val walletId: Long, val categoryId: Long, val amount: Long, val date: LocalDate,
     val seq: Long, val note: String = "", val excludeReport: Boolean = false, val importId: Long? = null,
     val transferId: Long? = null, val orig: Original? = null,
+    /** Кому дано в долг или кто вернул (docs/math.md, 15). */ val person: String? = null,
+    /** Правило, создавшее операцию; самого правила может уже не быть. */ val ruleId: Long? = null,
 )
+
+/** Бюджет на категорию с подкатегориями; [categoryId] = null — все расходы, [walletId] = null — «Итого» (docs/math.md, 13). */
+data class Budget(val id: Long, val categoryId: Long?, val walletId: Long?, val period: PeriodType, val amount: Long, val currency: Currency)
+
+enum class RepeatUnit { DAY, WEEK, MONTH, YEAR }
+
+/**
+ * Регулярная операция (docs/math.md, 14). Перевод, если задан [toWalletId]: тогда [categoryId] = null, [into] — сколько
+ * зачислить (null — по курсу дня), [fee] — комиссия. [amount] > 0 в валюте [currency]. [done] — сколько дат обработано.
+ */
+data class Rule(
+    val id: Long, val walletId: Long, val categoryId: Long?, val amount: Long, val currency: Currency,
+    val every: Int, val unit: RepeatUnit, val start: LocalDate, val end: LocalDate? = null, val note: String = "",
+    val excludeReport: Boolean = false, val toWalletId: Long? = null, val into: Long? = null, val fee: Long = 0, val done: Int = 0,
+)
+
+/** Картинка кошелька: JPEG в Base64. Кошелёк ссылается на неё значком «photo:номер». */
+data class Photo(val id: Long, val data: String)
 
 /** Исходная сумма (> 0), её валюта и курс: сколько единиц валюты кошелька за 1 единицу [currency], для показа. */
 data class Original(val amount: Long, val currency: Currency, val rate: String)

@@ -1,6 +1,9 @@
 package com.rassul.budget.core.model
 
+import com.rassul.budget.core.ledger.Budgets
+import com.rassul.budget.core.ledger.Debts
 import com.rassul.budget.core.ledger.Ledger
+import com.rassul.budget.core.ledger.Repeats
 import com.rassul.budget.core.money.Currency
 import com.rassul.budget.core.money.Money
 import com.rassul.budget.core.period.Period
@@ -20,7 +23,11 @@ data class Book(
     val keys: Map<Long, ImportKey> = emptyMap(),
     val aliases: Map<Long, ImportAlias> = emptyMap(),
     val rates: Map<Long, Rate> = emptyMap(),
+    val budgets: Map<Long, Budget> = emptyMap(),
+    val rules: Map<Long, Rule> = emptyMap(),
+    val photos: Map<Long, Photo> = emptyMap(),
     val nextId: Long = 1,
+    /** Только у приведённого снимка: исходные данные, из которых он посчитан. */ val source: Book? = null,
 ) {
     /** Кошельки общего итога в основной валюте; считается один раз на снимок (docs/math.md, 11.2). */
     val total: Fx.Total by lazy(LazyThreadSafetyMode.PUBLICATION) { Fx.total(this) }
@@ -60,14 +67,32 @@ data class Book(
         checkAmount(w.initial)
         if (w.currency != old.currency && txns.values.any { it.walletId == w.id })
             throw BookError("Валюту нельзя сменить: в кошельке уже есть операции")
-        return copy(wallets = wallets + (w.id to w.copy(name = walletName(w.name, w.id)))).let { if (rates.isEmpty()) it else it.withRate(w.currency) }
+        if (w.currency != old.currency && rules.values.any { it.walletId == w.id || it.toWalletId == w.id })
+            throw BookError("Валюту нельзя сменить: для кошелька есть регулярная операция")
+        return copy(wallets = wallets + (w.id to w.copy(name = walletName(w.name, w.id)))).let { if (rates.isEmpty()) it else it.withRate(w.currency) }.prunePhotos()
+    }
+
+    /** Своя картинка вместо значка; [data] — JPEG в Base64. */
+    fun setWalletPhoto(walletId: Long, data: String): Book {
+        val w = wallets[walletId] ?: throw BookError("Кошелёк не найден")
+        if (data.length > 400_000) throw BookError("Картинка слишком большая")
+        val p = Photo(nextId, data)
+        return copy(photos = photos + (p.id to p), wallets = wallets + (walletId to w.copy(icon = PHOTO + p.id)), nextId = nextId + 1).prunePhotos()
+    }
+
+    fun photoOf(w: Wallet): Photo? = if (w.icon.startsWith(PHOTO)) photos[w.icon.removePrefix(PHOTO).toLongOrNull()] else null
+
+    internal fun prunePhotos(): Book {
+        val used = wallets.values.mapNotNullTo(HashSet()) { photoOf(it)?.id }
+        return if (photos.keys.all { it in used }) this else copy(photos = photos.filterKeys { it in used })
     }
 
     fun deleteWallet(id: Long): Book = copy(
         wallets = wallets - id, txns = txns.filterValues { it.walletId != id },
         keys = keys.filterValues { it.walletId != id }, adjusts = adjusts.filterValues { it.walletId != id },
         aliases = aliases.filterValues { it.kind != null || it.targetId != id },
-    )
+        budgets = budgets.filterValues { it.walletId != id }, rules = rules.filterValues { it.walletId != id && it.toWalletId != id },
+    ).prunePhotos()
 
     private fun walletName(name: String, self: Long?): String {
         val n = name.trim()
@@ -101,6 +126,7 @@ data class Book(
         val p = categories[pid] ?: throw BookError("Родительская категория не найдена")
         if (pid == c.id || p.parentId != null || categories.values.any { it.parentId == c.id })
             throw BookError("Вложенность — не больше двух уровней")
+        if (p.systemKey != null) throw BookError("В служебную категорию нельзя добавить подкатегорию")
         if (p.kind != c.kind) throw BookError("Подкатегория должна быть того же вида, что и родительская")
     }
 
@@ -108,6 +134,7 @@ data class Book(
     fun mergeCategory(from: Long, to: Long): Book {
         val a = removable(from)
         val b = categories[to] ?: throw BookError("Категория не найдена")
+        if (b.systemKey != null) throw BookError("В служебную категорию нельзя перенести операции")
         if (a.kind != b.kind) throw BookError("Объединять можно только категории одного вида")
         val gone = subtree(from)
         if (to in gone) throw BookError("Выберите другую категорию")
@@ -115,13 +142,18 @@ data class Book(
             categories = categories - gone,
             txns = txns.mapValues { (_, t) -> if (t.categoryId in gone) t.copy(categoryId = to) else t },
             aliases = aliases.mapValues { (_, a) -> if (a.kind != null && a.targetId in gone) a.copy(targetId = to) else a },
+            rules = rules.mapValues { (_, r) -> if (r.categoryId in gone) r.copy(categoryId = to) else r },
+            // Бюджет переходит к новой категории; если у неё такой уже есть, остаётся он. Бюджет самой [from] важнее бюджетов её подкатегорий.
+            budgets = budgets.values.sortedBy { if (it.categoryId == from) 1 else if (it.categoryId in gone) 2 else 0 }.map { if (it.categoryId in gone) it.copy(categoryId = to) else it }
+                .distinctBy { Triple(it.categoryId, it.walletId, it.period) }.associateBy { it.id },
         )
     }
 
     fun deleteCategoryWithTxns(id: Long): Book {
         removable(id)
         val gone = subtree(id)
-        return deleteTxns(txns.values.filter { it.categoryId in gone }.map { it.id }.toSet()).copy(categories = categories - gone, aliases = aliases.filterValues { it.kind == null || it.targetId !in gone })
+        return deleteTxns(txns.values.filter { it.categoryId in gone }.map { it.id }.toSet()).copy(categories = categories - gone, aliases = aliases.filterValues { it.kind == null || it.targetId !in gone },
+            rules = rules.filterValues { it.categoryId !in gone }, budgets = budgets.filterValues { it.categoryId !in gone })
     }
 
     private fun removable(id: Long): Category {
@@ -135,6 +167,13 @@ data class Book(
     // --- Операции ---
     /** [units] — положительная сумма в валюте [entry] (null — валюта кошелька); знак ставится по виду категории. */
     fun addTxn(walletId: Long, categoryId: Long, units: Long, date: LocalDate, note: String = "", excludeReport: Boolean = false, entry: Currency? = null): Book {
+        ordinary(categoryId)
+        return added(walletId, categoryId, units, date, note, excludeReport, entry)
+    }
+
+    private fun ordinary(categoryId: Long) { if (categories[categoryId]?.systemKey != null) throw BookError("Выберите другую категорию") }
+
+    private fun added(walletId: Long, categoryId: Long, units: Long, date: LocalDate, note: String, excludeReport: Boolean, entry: Currency?): Book {
         val (x, orig) = entered(walletId, units, entry)
         val t = Txn(nextId, walletId, categoryId, signed(categoryId, x), date, nextSeq(), note.trim(), excludeReport, orig = orig)
         checkTxn(t)
@@ -145,13 +184,112 @@ data class Book(
         val old = txns[id] ?: throw BookError("Операция не найдена")
         if (categories[old.categoryId]?.kind == Kind.ADJUST) throw BookError("Корректировку можно только удалить")
         if (old.transferId != null) throw BookError("Перевод правится целиком")
+        if (old.person != null) throw BookError("Долг правится на своём экране")
+        ordinary(categoryId)
+        return edited(old, walletId, categoryId, units, date, note, excludeReport, entry)
+    }
+
+    private fun edited(old: Txn, walletId: Long, categoryId: Long, units: Long, date: LocalDate, note: String, excludeReport: Boolean, entry: Currency?): Book {
         // Прежняя пересчитанная сумма остаётся, пока не изменились исходная сумма, валюта или валюта кошелька (docs/math.md, 11.4).
         val same = old.orig != null && old.orig.amount == units && old.orig.currency == entry && wallets[old.walletId]?.currency == wallets[walletId]?.currency
         val (x, orig) = if (same) Math.abs(old.amount) to old.orig else entered(walletId, units, entry)
         val t = old.copy(walletId = walletId, categoryId = categoryId, amount = signed(categoryId, x), date = date, orig = orig,
             seq = if (date == old.date) old.seq else nextSeq(), note = note.trim(), excludeReport = excludeReport)
         checkTxn(t)
-        return copy(txns = txns + (id to t))
+        return copy(txns = txns + (t.id to t))
+    }
+
+    // --- Долги (docs/math.md, 15) ---
+    /**
+     * Дал в долг ([back] = false) или мне вернули ([back] = true). [units] — в валюте долга [entry], кошелёк любой.
+     * [id] != null — правка.
+     */
+    fun putDebt(id: Long?, back: Boolean, person: String, walletId: Long, units: Long, entry: Currency, date: LocalDate, today: LocalDate, note: String = "", excludeReport: Boolean = false): Book {
+        val name = person.trim()
+        if (name.isEmpty()) throw BookError("Введите имя")
+        val old = id?.let { txns[it] ?: throw BookError("Операция не найдена") }
+        val key = if (back) BACK_KEY else LEND_KEY
+        if (old != null && categories[old.categoryId]?.systemKey != key) throw BookError("Вид долга изменить нельзя")
+        if (back) {
+            val left = Debts.returnable(this, name, entry, date, today, id)
+            if (units > left) throw BookError(if (left <= 0) "$name сейчас ничего не должен вам в этой валюте"
+                else "Сумма больше долга: осталось ${Money.show(left, entry, symbol = true)}. Излишек запишите отдельным доходом")
+        }
+        val b = if (back) system(BACK_KEY, Kind.INCOME, "Вернули долг", "wallet_in") else system(LEND_KEY, Kind.EXPENSE, "Долг", "handcoin")
+        val cat = b.systemId(key)!!
+        val n = if (old == null) b.added(walletId, cat, units, date, note, excludeReport, entry) else b.edited(old, walletId, cat, units, date, note, excludeReport, entry)
+        val tid = old?.id ?: b.nextId
+        return n.copy(txns = n.txns + (tid to n.txns.getValue(tid).copy(person = name)))
+    }
+
+    // --- Бюджеты (docs/math.md, 13) ---
+    /** [Budget.id] = 0 — новый. Валюта — кошелька или, для «Итого», основная; при правке прежняя сумма остаётся в своей валюте. */
+    fun putBudget(b: Budget): Book {
+        if (b.amount <= 0) throw BookError("Сумма должна быть больше нуля")
+        checkAmount(b.amount)
+        if (b.period !in Budgets.PERIODS) throw BookError("Выберите период")
+        if (b.categoryId != null && categories[b.categoryId]?.kind != Kind.EXPENSE) throw BookError("Выберите категорию расходов")
+        if (b.walletId != null && b.walletId !in wallets) throw BookError("Выберите кошелёк")
+        if (budgets.values.any { it.id != b.id && it.categoryId == b.categoryId && it.walletId == b.walletId && it.period == b.period })
+            throw BookError("Такой бюджет уже есть")
+        if (b.id != 0L && b.id !in budgets) throw BookError("Бюджет не найден")
+        val n = if (b.id == 0L) b.copy(id = nextId) else b
+        return copy(budgets = budgets + (n.id to n), nextId = if (b.id == 0L) nextId + 1 else nextId)
+    }
+
+    fun deleteBudget(id: Long): Book = copy(budgets = budgets - id)
+
+    // --- Регулярные операции (docs/math.md, 14) ---
+    /** [Rule.id] = 0 — новое. Счётчик обработанных дат ведётся здесь, [Rule.done] на входе не важен. */
+    fun putRule(rule: Rule, today: LocalDate): Book {
+        val w = wallets[rule.walletId] ?: throw BookError("Выберите кошелёк")
+        if (rule.amount <= 0) throw BookError("Сумма должна быть больше нуля")
+        checkAmount(rule.amount)
+        var r = rule.copy(note = rule.note.trim())
+        if (r.toWalletId != null) {
+            val z = wallets[r.toWalletId] ?: throw BookError("Выберите кошелёк, на который переводите")
+            if (z.id == w.id) throw BookError("Выберите два разных кошелька")
+            if (r.fee < 0 || r.into != null && r.into!! <= 0) throw BookError("Сумма должна быть больше нуля")
+            checkAmount(r.fee); r.into?.let(::checkAmount)
+            r = r.copy(categoryId = null, currency = w.currency, into = if (z.currency == w.currency) null else r.into)
+        } else {
+            val c = categories[r.categoryId] ?: throw BookError("Выберите категорию")
+            ordinary(c.id)
+            if (c.kind != Kind.INCOME && c.kind != Kind.EXPENSE) throw BookError("Выберите категорию")
+            r = r.copy(into = null, fee = 0)
+        }
+        if (r.every !in 1..999) throw BookError("Повтор — от 1 до 999")
+        if (r.start !in Period.MIN_DATE..Period.MAX_DATE) throw BookError("Дата вне допустимых пределов")
+        if (r.end != null && r.end!! < r.start) throw BookError("Дата окончания раньше начала")
+        val old = if (r.id == 0L) null else rules[r.id] ?: throw BookError("Регулярная операция не найдена")
+        r = when {
+            old == null -> r.copy(id = nextId, done = 0)
+            old.start != r.start || old.unit != r.unit || old.every != r.every -> {
+                val last = if (old.done > 0) Repeats.date(old, old.done - 1) else null
+                if (r.start < today) throw BookError("Дата следующей операции уже прошла")
+                if (last != null && r.start <= last) throw BookError("Операция на эту дату уже создана, выберите дату позже")
+                r.copy(done = 0)
+            }
+            // Законченное правило продлили: даты, прошедшие за это время, не создаются.
+            old.end != null && Repeats.next(old) == null && old.end != r.end -> r.copy(done = maxOf(old.done, Repeats.countBefore(r, today)))
+            else -> r.copy(done = old.done)
+        }
+        return copy(rules = rules + (r.id to r), nextId = if (old == null) nextId + 1 else nextId)
+    }
+
+    fun deleteRule(id: Long): Book = copy(rules = rules - id)
+
+    /** Операция правила на дату [date] вместе с отметкой о ней. */
+    internal fun perform(r: Rule, date: LocalDate): Book {
+        val before = txns.keys
+        val b = if (r.toWalletId == null) added(r.walletId, r.categoryId!!, r.amount, date, r.note, r.excludeReport, r.currency) else {
+            val from = wallets.getValue(r.walletId).currency
+            val to = wallets.getValue(r.toWalletId).currency
+            val into = r.into ?: Fx.convert(this, r.amount, from, to) ?: throw BookError("Укажите курс ${from.code} и ${to.code}")
+            if (into == 0L) throw BookError("После пересчёта сумма равна нулю: увеличьте её или проверьте курс")
+            putTransfer(r.walletId, r.toWalletId, r.amount, into, r.fee, date, r.note)
+        }
+        return b.copy(txns = b.txns.mapValues { (id, t) -> if (id in before) t else t.copy(ruleId = r.id) }, rules = b.rules + (r.id to r.copy(done = r.done + 1)))
     }
 
     private fun entered(walletId: Long, units: Long, entry: Currency?): Pair<Long, Original?> {
@@ -184,7 +322,7 @@ data class Book(
         val keep = old?.takeIf { it.out!!.date == date }
         var seq = b.nextSeq()
         fun leg(was: Txn?, kept: Txn?, w: Long, cat: Long, x: Long) =
-            Txn(was?.id ?: id++, w, cat, x, date, kept?.seq ?: seq++, note.trim(), transferId = group)
+            Txn(was?.id ?: id++, w, cat, x, date, kept?.seq ?: seq++, note.trim(), transferId = group, ruleId = was?.ruleId)
         // Порядок нового перевода внутри дня: сверху зачисление, под ним списание и комиссия. Правка порядок не меняет.
         val rows = listOfNotNull(
             if (fee > 0) leg(old?.fee, keep?.fee, from, b.systemId(FEE_KEY)!!, -fee) else null,
@@ -260,7 +398,8 @@ data class Book(
 
     private fun checkAmount(x: Long) { if (!Money.inRange(x)) throw BookError("Слишком большая сумма") }
 
-    companion object { const val ADJUST_KEY = "adjust"; const val TRANSFER_KEY = "transfer"; const val FEE_KEY = "transfer_fee" }
+    companion object { const val ADJUST_KEY = "adjust"; const val TRANSFER_KEY = "transfer"; const val FEE_KEY = "transfer_fee"
+        const val LEND_KEY = "lend"; const val BACK_KEY = "lend_back"; const val PHOTO = "photo:" }
 }
 
 /** Изменения одной таблицы между снимками. */

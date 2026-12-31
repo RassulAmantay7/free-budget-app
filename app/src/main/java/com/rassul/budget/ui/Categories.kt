@@ -22,6 +22,8 @@ class CategoriesScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     private val pick get() = st.getBoolean("pick")
     private val kind get() = if (st.getInt("kind") == 1) Kind.INCOME else Kind.EXPENSE
     private val finding get() = st.getBoolean("find")
+    /** Выбор для бюджета: только расходы и строка «Все расходы». */
+    private val expensesOnly get() = st.getBoolean("only")
 
     override fun view(): View {
         val list = a.col()
@@ -31,6 +33,7 @@ class CategoriesScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             val all = cats(kind)
             val children = all.filter { it.parentId != null }.groupBy { it.parentId!! }
             if (!finding) list.addView(newRow(), lp().margins(a, b = 8))
+            if (!finding && expensesOnly) list.addView(allRow(), lp().margins(a, b = 8))
             var shown = 0
             for (p in all.filter { it.parentId == null }) {
                 val self = q in foldName(p.name)
@@ -51,7 +54,7 @@ class CategoriesScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         return a.col().apply {
             addView(if (finding) searchBar(::fill) else a.topBar(if (pick) "Выберите категорию" else "Категории", { a.pop() },
                 a.iconBtn("search", "Поиск") { st.putBoolean("find", true); st.remove("sy"); a.render() }), lp())
-            addView(tabs(), lp())
+            if (!expensesOnly) addView(tabs(), lp())
             addView(scroll(list), lp(MATCH, 0, 1f))
         }
     }
@@ -103,6 +106,19 @@ class CategoriesScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         addView(a.line())
     }
 
+    private fun allRow(): View = a.row().apply {
+        setBackgroundColor(C.CARD)
+        minimumHeight = a.dp(56)
+        setPadding(a.dp(16), 0, a.dp(16), 0)
+        addView(a.image(walletIcon(null, 32)), lp(WRAP, WRAP).margins(a, r = 17))
+        addView(a.tv("Все расходы", 16f), lp(0, WRAP, 1f))
+        if (a.below()?.let { it.containsKey("cat") && it.getLong("cat") == 0L } == true) {
+            addView(a.image(IconDrawable("check", C.GREEN, a.dp(22))))
+            isSelected = true
+        }
+        click { a.below()?.putLong("cat", 0); a.pop() }
+    }
+
     private fun newRow(): View = a.row().apply {
         setBackgroundColor(C.CARD)
         minimumHeight = a.dp(52)
@@ -113,7 +129,7 @@ class CategoriesScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         }, lp(a.dp(18), a.dp(18)).margins(a, r = 26))
         addView(a.tv("НОВАЯ КАТЕГОРИЯ", 14f, C.GREEN, true), lp(0, WRAP, 1f))
         contentDescription = "Новая категория"
-        click { a.push("cat") { putInt("kind", st.getInt("kind")) } }
+        click { a.push("cat") { putInt("kind", st.getInt("kind")); putBoolean("only", expensesOnly) } }
     }
 
     private fun row(c: Category, child: Boolean, last: Boolean): View = a.row().apply {
@@ -154,7 +170,7 @@ class IconPickerScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
                 contentDescription = "Значок: ${pic.title}"
                 isSelected = on
                 click(26) {
-                    a.below()?.apply { putString("icon", id); putInt("color", pic.color) }
+                    a.below()?.apply { putString("icon", id); putInt("color", pic.color); remove("photo") }
                     a.pop()
                 }
             }, lp(0, a.dp(70), 1f))
@@ -183,7 +199,7 @@ class CategoryScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         val kind = if (st.getInt("kind") == 1) Kind.INCOME else Kind.EXPENSE
         val old = book.categories[id]
         val body = a.col().apply { setBackgroundColor(C.CARD); setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(24)) }
-        if (old == null) body.addView(a.chips(listOf("Расход", "Доход"), st.getInt("kind")) {
+        if (old == null && !st.getBoolean("only")) body.addView(a.chips(listOf("Расход", "Доход"), st.getInt("kind")) {
             st.putInt("kind", it); st.putLong("parent", 0); a.render()
         }, lp().margins(a, b = 12))
 
@@ -238,7 +254,7 @@ class CategoryScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             } catch (e: BookError) { name.error(e.message); return }
             // созданная из выбора категория сразу выбирается в форме операции
             a.pop()
-            if (old == null) a.below()?.takeIf { it.getString("r") == "edit" }?.let { it.putLong("cat", newId); a.pop() }
+            if (old == null) a.below()?.takeIf { it.getString("r") in setOf("edit", "budget", "rule") }?.let { it.putLong("cat", newId); a.pop() }
         }
         body.addView(a.button("Сохранить") { save() }, lp().margins(a, t = 20))
         if (old != null) {

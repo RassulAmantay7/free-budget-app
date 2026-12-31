@@ -30,18 +30,20 @@ sealed class Line {
 
 /** Список с переиспользованием строк: тысячи операций не раздуваются разом. */
 /** [cur] — валюта итогов в заголовках. */
-fun Screen.txnList(lines: List<Line>, cur: Currency): ListView = ListView(a).apply {
+fun Screen.txnList(lines: List<Line>, cur: Currency, state: Bundle = st): ListView = ListView(a).apply {
     divider = null
     selector = a.shape(0, 0)
     isVerticalScrollBarEnabled = true
     adapter = LineAdapter(this@txnList, lines, cur)
-    setSelectionFromTop(st.getInt("pos"), st.getInt("off"))
+    clipToPadding = false
+    setPadding(0, 0, 0, fabSpace)
+    setSelectionFromTop(state.getInt("pos"), state.getInt("off"))
     setOnScrollListener(object : AbsListView.OnScrollListener {
         override fun onScrollStateChanged(v: AbsListView, state: Int) {}
         override fun onScroll(v: AbsListView, first: Int, visible: Int, total: Int) {
             val top = v.getChildAt(0) ?: return
-            st.putInt("pos", first)
-            st.putInt("off", top.top)
+            state.putInt("pos", first)
+            state.putInt("off", top.top - v.paddingTop)
         }
     })
 }

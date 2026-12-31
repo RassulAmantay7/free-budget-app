@@ -2,7 +2,7 @@ package com.rassul.budget.core.schema
 
 /** Схема SQLite. Деньги — целые минимальные единицы, даты — текст ГГГГ-ММ-ДД. */
 object Schema {
-    const val VERSION = 2
+    const val VERSION = 3
 
     /** Шаги миграций: элемент i переводит базу из версии i в i + 1. */
     val steps: List<List<String>> = listOf(
@@ -30,6 +30,17 @@ object Schema {
             "ALTER TABLE txn ADD COLUMN orig_currency TEXT",
             "ALTER TABLE txn ADD COLUMN orig_rate TEXT",
             "CREATE TABLE rate(id INTEGER PRIMARY KEY, currency TEXT NOT NULL UNIQUE, per_eur TEXT, updated TEXT NOT NULL, main INTEGER NOT NULL)",
+        ),
+        // 0.4: долги, бюджеты, регулярные операции, картинки кошельков
+        listOf(
+            "ALTER TABLE txn ADD COLUMN person TEXT",
+            "ALTER TABLE txn ADD COLUMN rule_id INTEGER",
+            """CREATE TABLE budget(id INTEGER PRIMARY KEY, category_id INTEGER, wallet_id INTEGER, period TEXT NOT NULL, amount INTEGER NOT NULL,
+               currency TEXT NOT NULL)""",
+            """CREATE TABLE rule(id INTEGER PRIMARY KEY, wallet_id INTEGER NOT NULL, category_id INTEGER, amount INTEGER NOT NULL, currency TEXT NOT NULL,
+               every INTEGER NOT NULL, unit TEXT NOT NULL, start TEXT NOT NULL, finish TEXT, note TEXT NOT NULL, exclude_report INTEGER NOT NULL,
+               to_wallet_id INTEGER, into_amount INTEGER, fee INTEGER NOT NULL, done INTEGER NOT NULL)""",
+            "CREATE TABLE photo(id INTEGER PRIMARY KEY, data TEXT NOT NULL)",
         ),
     )
 }

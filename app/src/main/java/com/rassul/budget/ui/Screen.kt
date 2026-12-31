@@ -26,18 +26,29 @@ abstract class Screen(val a: MainActivity, val st: Bundle) {
     open fun onBack() = false
     open fun onFile(code: Int, uri: Uri) {}
 
-    /** Колонка с прокруткой; положение прокрутки запоминается. Не шире 600 dp. */
-    fun scroll(column: LinearLayout, limit: Boolean = true): ScrollView = ScrollView(a).apply {
-        isFillViewport = true
-        isVerticalScrollBarEnabled = false
+    /** Колонка с прокруткой; положение прокрутки запоминается в [state]. Не шире 600 dp. */
+    fun scroll(column: LinearLayout, limit: Boolean = true, state: Bundle = st): ScrollView {
+        var restore = state.getInt("sy")
+        // положение восстанавливается до первой отрисовки: кадра с верхом страницы нет
+        val view = object : ScrollView(a) {
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                super.onLayout(changed, l, t, r, b)
+                if (restore > 0) { val y = restore; restore = 0; scrollTo(0, y) }
+            }
+        }
+        view.isFillViewport = true
+        view.isVerticalScrollBarEnabled = false
         val wide = limit && a.resources.configuration.screenWidthDp > 600
-        addView(FrameLayout(a).apply {
+        view.addView(FrameLayout(a).apply {
+            setPadding(0, 0, 0, fabSpace)
             addView(column, FrameLayout.LayoutParams(if (wide) a.dp(600) else MATCH, WRAP, android.view.Gravity.CENTER_HORIZONTAL))
         })
-        val y = st.getInt("sy")
-        if (y > 0) post { scrollTo(0, y) }
-        setOnScrollChangeListener { _, _, sy, _, _ -> st.putInt("sy", sy) }
+        view.setOnScrollChangeListener { _, _, sy, _, _ -> state.putInt("sy", sy) }
+        return view
     }
+
+    /** Место под круглую «+», чтобы она не закрывала последнюю строку. */
+    val fabSpace: Int get() = if (st.getString("r") in MainActivity.TABS) a.dp(80) else 0
 
     /** Шапка и прокручиваемое тело под ней. */
     fun page(bar: View, body: LinearLayout): View = a.col().apply {
@@ -69,6 +80,12 @@ fun createScreen(a: MainActivity, st: Bundle): Screen = when (st.getString("r"))
     "backup" -> BackupScreen(a, st)
     "rates" -> RatesScreen(a, st)
     "about" -> AboutScreen(a, st)
+    "budgets" -> BudgetsScreen(a, st)
+    "budget" -> BudgetScreen(a, st)
+    "rules" -> RulesScreen(a, st)
+    "rule" -> RuleScreen(a, st)
+    "debts" -> DebtsScreen(a, st)
+    "debt" -> DebtScreen(a, st)
     else -> HomeScreen(a, st)
 }
 
@@ -120,7 +137,7 @@ fun Screen.look(t: Txn, total: Currency): Look {
     val sum = unsigned(real.amount, c, c != total)
     return if (move) Look("Перевод", book.transferRoute(real.transferId!!), (if (real.amount < 0) "−" else "+") + sum, C.TEXT,
         if (real.amount < 0) "списание" else "зачисление")
-    else Look(cat?.name ?: "?", null, sum, amountColor(real.amount), if (real.amount < 0) "расход" else "доход")
+    else Look(cat?.name ?: "?", real.person, sum, amountColor(real.amount), if (real.amount < 0) "расход" else "доход")
 }
 
 fun Screen.catIcon(c: Category?, size: Int = 34, badge: Boolean = false): CircleIcon {
@@ -130,7 +147,16 @@ fun Screen.catIcon(c: Category?, size: Int = 34, badge: Boolean = false): Circle
 }
 
 fun Screen.walletIcon(w: Wallet?, size: Int = 34) =
-    if (w == null) CircleIcon("globe", 0xFF3D7F6A.toInt(), a.dp(size)) else CircleIcon(w.icon, if (w.color != 0) w.color else 0xFF34495A.toInt(), a.dp(size))
+    if (w == null) CircleIcon("globe", 0xFF3D7F6A.toInt(), a.dp(size))
+    else CircleIcon(w.icon, if (w.color != 0) w.color else 0xFF34495A.toInt(), a.dp(size), photo = book.photoOf(w)?.let { Photos.bitmap(it) })
+
+/** «Учтено счетов: 6 из 8»; null — в общий итог входят все неархивные. */
+fun Screen.countedNote(): String? {
+    val active = book.wallets.values.filter { !it.archived }
+    val missing = book.total.missing.mapTo(HashSet()) { it.id }
+    val counted = active.count { !it.excludeTotal && it.id !in missing }
+    return if (counted == active.size) null else "Учтено счетов: $counted из ${active.size}"
+}
 
 fun Book.kindOf(t: Txn): Kind? = categories[t.categoryId]?.kind
 

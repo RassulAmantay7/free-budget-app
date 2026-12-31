@@ -62,13 +62,18 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         line.addView(left, lp(0, WRAP, 1f))
         line.addView(a.iconBtn("search", "Поиск") { a.tab("ops"); a.push("search") })
         val note = missingNote()
-        c.addView(line, lp().margins(a, 4, 0, 0, if (note == null) 18 else 0))
+        val counted = countedNote()
+        c.addView(line, lp().margins(a, 4, 0, 0, if (note == null && counted == null) 18 else 0))
+        counted?.let {
+            c.addView(a.link(it, C.SUB) { a.tab("wallets") }.apply { gravity = Gravity.CENTER_VERTICAL },
+                lp(WRAP, WRAP).margins(a, 4, 0, 0, if (note == null) 4 else 0))
+        }
         note?.let { c.addView(it, lp().margins(a, 4, 0, 0, 10)) }
     }
 
     private fun section(c: LinearLayout, title: String, link: String? = null, f: () -> Unit = {}) {
         c.addView(a.row().apply {
-            addView(a.tv(title, 15f, C.SUB, true).apply { isAccessibilityHeading = true }, lp(0, WRAP, 1f))
+            addView(a.tv(title, 15f, C.SUB, true).apply { isAccessibilityHeading = true; setPadding(0, 0, a.dp(8), 0) }, lp(0, WRAP, 1f))
             if (link != null) addView(a.link(link, f = f))
         }, lp().margins(a, 0, 10, 0, 2).apply { height = WRAP })
         if (link == null) (c.getChildAt(c.childCount - 1) as LinearLayout).minimumHeight = a.dp(40)
@@ -95,29 +100,72 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         c.addView(card, lp())
     }
 
-    private fun report(c: LinearLayout) {
-        val trend = Overview.trend(book.view(null), null, today, cur.exp)
-        val expense = st.getInt("kind") == 0
-        val page = st.getInt("page")
-        val card = a.card().apply { setPadding(a.dp(14), a.dp(6), a.dp(14), a.dp(4)) }
-        val color = if (expense) C.RED else C.BLUE
+    // считаются один раз на снимок: экран перестраивается при любом изменении данных
+    private val trend by lazy { Overview.trend(book.view(null), null, today, cur.exp) }
+    private val tops = HashMap<PeriodType, Overview.Top>()
 
+    /** Карточка отчёта: вкладки, стрелки и точки остаются на месте, меняется только содержимое. */
+    private fun report(c: LinearLayout) {
+        val card = a.card().apply { setPadding(a.dp(14), a.dp(6), a.dp(14), a.dp(4)) }
+        val middle = a.col()
         val tabs = a.row()
+        val lines = ArrayList<View>()
+        val title = a.tv("", 16f, C.GREEN).apply { gravity = Gravity.CENTER }
+        val dots = List(2) { View(a) }
+        lateinit var prev: View
+        lateinit var next: View
+
+        lateinit var update: () -> Unit
+        val flip: (Int) -> Unit = { p -> if (p in 0..1 && p != st.getInt("page")) { st.putInt("page", p); update() } }
+        update = {
+            val kind = st.getInt("kind")
+            val page = st.getInt("page")
+            for (i in 0..1) {
+                val on = i == kind
+                tabs.getChildAt(i).isSelected = on
+                lines[i].setBackgroundColor(if (on) (if (i == 0) C.RED else C.BLUE) else C.SUB)
+                lines[i].layoutParams = lines[i].layoutParams.apply { height = a.dp(if (on) 2 else 1) }
+                dots[i].background = a.shape(if (i == page) C.TEXT else 0xFF66666A.toInt(), 4)
+            }
+            prev.alpha = if (page == 0) 0.4f else 1f
+            next.alpha = if (page == 1) 0.4f else 1f
+            title.text = if (page == 0) "Динамика за месяц" else "Сравнение с прошлым месяцем"
+            // высота не уменьшается — страница под карточкой не прыгает
+            middle.minimumHeight = maxOf(middle.minimumHeight, middle.height)
+            middle.removeAllViews()
+            chart(middle, kind == 0, page, flip)
+        }
+
         for ((i, pair) in listOf("Всего потрачено" to trend.expense, "Всего получено" to trend.income).withIndex()) {
-            val on = i == st.getInt("kind")
             tabs.addView(a.col().apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 addView(a.tv(pair.first, 15f, C.SUB).apply { gravity = Gravity.CENTER; setPadding(0, a.dp(8), 0, 0) })
                 addView(a.tv(money(pair.second.current.last()), 17f, if (i == 0) C.RED else C.BLUE, true).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, a.dp(8)) })
-                addView(View(a).apply { setBackgroundColor(if (on) (if (i == 0) C.RED else C.BLUE) else C.SUB) }, lp(MATCH, a.dp(if (on) 2 else 1)))
-                isSelected = on
-                click { st.putInt("kind", i); a.render() }
+                addView(View(a).also { lines.add(it) }, lp(MATCH, a.dp(1)))
+                click { st.putInt("kind", i); update() }
             }, lp(0, MATCH, 1f))
         }
         card.addView(tabs, lp())
+        card.addView(middle, lp())
+        card.addView(a.row().apply {
+            prev = a.iconBtn("left", "Предыдущий график", C.GREEN) { flip(0) }
+            next = a.iconBtn("right", "Следующий график", C.GREEN) { flip(1) }
+            addView(prev)
+            addView(title, lp(0, WRAP, 1f))
+            addView(next)
+        }, lp())
+        card.addView(a.row().apply {
+            gravity = Gravity.CENTER
+            dots.forEach { addView(it, lp(a.dp(7), a.dp(7)).margins(a, 5, 0, 5, 0)) }
+            setPadding(0, 0, 0, a.dp(10))
+        }, lp())
+        update()
+        c.addView(card, lp())
+    }
 
+    private fun chart(card: LinearLayout, expense: Boolean, page: Int, flip: (Int) -> Unit) {
+        val color = if (expense) C.RED else C.BLUE
         val line = if (expense) trend.expense else trend.income
-        val flip: (Int) -> Unit = { p -> if (p in 0..1 && p != page) { st.putInt("page", p); a.render() } }
         if (page == 0) {
             val scale = line.scale
             if (scale == null) card.addView(a.tv("Операций за месяц нет", 15f, C.SUB).apply { gravity = Gravity.CENTER }, lp(MATCH, a.dp(190)))
@@ -144,41 +192,35 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             }
             card.addView(Bars(a, values, listOf("Прошлый месяц", "Этот месяц"), values.map { money(it) }, color, flip), lp(MATCH, a.dp(230)))
         }
-
-        card.addView(a.row().apply {
-            addView(a.iconBtn("left", "Предыдущий график", C.GREEN) { flip(0) }.apply { alpha = if (page == 0) 0.4f else 1f })
-            addView(a.tv(if (page == 0) "Динамика за месяц" else "Сравнение с прошлым месяцем", 16f, C.GREEN).apply { gravity = Gravity.CENTER }, lp(0, WRAP, 1f))
-            addView(a.iconBtn("right", "Следующий график", C.GREEN) { flip(1) }.apply { alpha = if (page == 1) 0.4f else 1f })
-        }, lp())
-        card.addView(a.row().apply {
-            gravity = Gravity.CENTER
-            for (i in 0..1) addView(View(a).apply { background = a.shape(if (i == page) C.TEXT else 0xFF66666A.toInt(), 4) }, lp(a.dp(7), a.dp(7)).margins(a, 5, 0, 5, 0))
-            setPadding(0, 0, 0, a.dp(10))
-        }, lp())
-        c.addView(card, lp())
     }
 
     private fun top(c: LinearLayout) {
         section(c, "Наибольшие расходы", "Подробнее") { openMonthReport("catreport") }
         val card = a.card().apply { setPadding(a.dp(14), a.dp(14), a.dp(14), a.dp(8)) }
-        val month = st.getInt("week") == 0
-        card.addView(a.chips(listOf("Неделя", "Месяц"), if (month) 1 else 0) { st.putInt("week", 1 - it); a.render() }, lp().margins(a, b = 8))
-        val type = if (month) PeriodType.MONTH else PeriodType.WEEK
-        val top = Overview.top(book.view(null), null, type, today)
-        if (top.items.isEmpty()) card.addView(a.tv("Расходов за период нет", 15f, C.SUB).apply { gravity = Gravity.CENTER; setPadding(0, a.dp(20), 0, a.dp(20)) }, lp())
-        for (i in top.items) {
-            val cat = book.categories[i.categoryId]
-            card.addView(a.row().apply {
-                minimumHeight = a.dp(58)
-                addView(a.image(catIcon(cat)), lp(WRAP, WRAP).margins(a, r = 17))
-                addView(a.col().apply {
-                    addView(a.tv(cat?.name ?: "?").oneLine())
-                    addView(a.tv(money(i.amount, true), 13f, C.SUB))
-                }, lp(0, WRAP, 1f))
-                addView(a.tv(i.percent, 16f, C.RED))
-                click(8) { openCategory(i.categoryId, Kind.EXPENSE, Period.of(type, today), null) }
-            }, lp())
+        val list = a.col()
+        fun fill() {
+            val type = if (st.getInt("week") == 0) PeriodType.MONTH else PeriodType.WEEK
+            val top = tops.getOrPut(type) { Overview.top(book.view(null), null, type, today) }
+            list.minimumHeight = maxOf(list.minimumHeight, list.height)
+            list.removeAllViews()
+            if (top.items.isEmpty()) list.addView(a.tv("Расходов за период нет", 15f, C.SUB).apply { gravity = Gravity.CENTER; setPadding(0, a.dp(20), 0, a.dp(20)) }, lp())
+            for (i in top.items) {
+                val cat = book.categories[i.categoryId]
+                list.addView(a.row().apply {
+                    minimumHeight = a.dp(58)
+                    addView(a.image(catIcon(cat)), lp(WRAP, WRAP).margins(a, r = 17))
+                    addView(a.col().apply {
+                        addView(a.tv(cat?.name ?: "?").oneLine())
+                        addView(a.tv(money(i.amount, true), 13f, C.SUB))
+                    }, lp(0, WRAP, 1f))
+                    addView(a.tv(i.percent, 16f, C.RED))
+                    click(8) { openCategory(i.categoryId, Kind.EXPENSE, Period.of(type, today), null) }
+                }, lp())
+            }
         }
+        card.addView(a.chips(listOf("Неделя", "Месяц"), if (st.getInt("week") == 0) 1 else 0, live = true) { st.putInt("week", 1 - it); fill() }, lp().margins(a, b = 8))
+        card.addView(list, lp())
+        fill()
         c.addView(card, lp())
     }
 
@@ -194,13 +236,14 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         for (t in list) {
             val cat = book.categories[t.categoryId]
             val look = look(t, cur)
-            val sub = listOfNotNull(t.date.long(), look.route).joinToString(" · ")
             card.addView(a.row().apply {
                 minimumHeight = a.dp(60)
+                setPadding(0, a.dp(4), 0, a.dp(4))
                 addView(a.image(catIcon(cat, badge = true)), lp(WRAP, WRAP).margins(a, r = 17))
                 addView(a.col().apply {
                     addView(a.tv(look.title, 16f).oneLine())
-                    addView(a.tv(sub, 13f, C.SUB).oneLine())
+                    addView(a.tv(t.date.long(), 13f, C.SUB).oneLine())
+                    look.route?.let { addView(a.tv(it, 13f, C.SUB).apply { maxLines = 2 }) }
                 }, lp(0, WRAP, 1f))
                 addView(a.tv(if (hide) HIDDEN else look.money, 16f, look.color), lp(WRAP, WRAP).margins(a, l = 8))
                 contentDescription = listOfNotNull(look.title, look.route, look.word, if (hide) "сумма скрыта" else look.money, t.date.long()).joinToString(", ")

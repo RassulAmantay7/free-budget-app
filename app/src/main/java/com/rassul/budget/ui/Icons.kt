@@ -15,6 +15,8 @@ object Icons {
         "home" to "M3 11 12 3.5 21 11|M5.5 9.5V20h13V9.5|M10 20v-5h4v5",
         "ops" to "M4 7.5 16 4v3.5|M4 7.5h15a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z|M20 11.5h-4.5a2 2 0 0 0 0 4H20",
         "wallets" to "M6 4h13v13|M4 7.5h12V20H4Z|M7.5 12h5",
+        "budgets" to "M7.500 3.500H20.500V16.500|M4 7H17V20.500H4Z|M7 12h7|M7 16h4",
+        "ffwd" to "F:M4 6l8 6-8 6Z|F:M12 6l8 6-8 6Z|M20.500 6v12",
         "purse" to "M5 6.500 15.500 3.500V6.500|M4 8a1.500 1.500 0 0 1 1.500-1.500H19V10|M4 8v11a1.500 1.500 0 0 0 1.500 1.500H19V17|M14 10h7v7h-7a3.500 3.500 0 0 1 0-7Z|" + dot(15f, 13.5f, 1.2f),
         "profile" to circle(12f, 8f, 3.8f) + "|M4.5 20.5c.5-4.5 3.5-6 7.500-6s7 1.5 7.500 6",
         "plus" to "M12 5v14|M5 12h14",
@@ -127,7 +129,7 @@ class IconDrawable(private val name: String, color: Int, private val size: Int) 
 }
 
 /** Значок на цветном круге: цветной из [Art], для прежних имён — белый контур; [badge] — маленький кошелёк в углу, как в списках операций. */
-class CircleIcon(private val name: String, color: Int, private val size: Int, private val badge: Boolean = false) : Drawable() {
+class CircleIcon(private val name: String, color: Int, private val size: Int, private val badge: Boolean = false, private val photo: android.graphics.Bitmap? = null) : Drawable() {
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
     private val fg = linePaint(-1, 1.8f)
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -143,7 +145,13 @@ class CircleIcon(private val name: String, color: Int, private val size: Int, pr
         canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
         canvas.drawCircle(s / 2, s / 2, s / 2, bg)
         val pic = Art.all[name]
-        if (empty) Unit
+        if (photo != null) {
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            fill.shader = android.graphics.BitmapShader(photo, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).apply {
+                setLocalMatrix(android.graphics.Matrix().apply { setScale(s / photo.width, s / photo.height) })
+            }
+            canvas.drawCircle(s / 2, s / 2, s / 2, fill)
+        } else if (empty) Unit
         else if (pic != null) Art.draw(canvas, pic, s)
         else {
             canvas.save()

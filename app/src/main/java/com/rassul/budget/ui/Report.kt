@@ -22,13 +22,12 @@ abstract class ReportBase(a: MainActivity, st: Bundle) : PeriodScreen(a, st) {
     protected val wallet: Wallet? by lazy { opsWallet() }
     protected val cur by lazy { wallet?.currency ?: book.mainCurrency() }
     private val first by lazy { firstDate(wallet) }
-    protected val period: Period by lazy { period(first) }
-    protected val data by lazy { Report.build(book.view(wallet?.id), wallet?.id, period, today, cur.exp) }
+    protected fun data(p: Period) = Report.build(book.view(wallet?.id), wallet?.id, p, today, cur.exp)
 
     protected fun money(x: Long, symbol: Boolean = false) = Money.show(x, cur, symbol)
     protected fun next(name: String, fill: Bundle.() -> Unit = {}) = a.push(name) { putInt("tab", tab); fill() }
 
-    protected fun frame(title: String?, body: LinearLayout): View {
+    protected fun frame(title: String?, body: (Int, Period) -> LinearLayout): View {
         val calendar = a.iconBtn("date", "Вид периода: ${periodName(type)}") { choosePeriod() }
         val bar = if (title != null) a.topBar(title, { a.pop() }, calendar) else FrameLayout(a).apply {
             minimumHeight = a.dp(60)
@@ -36,18 +35,16 @@ abstract class ReportBase(a: MainActivity, st: Bundle) : PeriodScreen(a, st) {
             addView(a.iconBtn("back", "Назад") { a.pop() }, FrameLayout.LayoutParams(a.dp(48), a.dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
             addView(calendar, FrameLayout.LayoutParams(a.dp(48), a.dp(48), Gravity.END or Gravity.CENTER_VERTICAL))
         }
-        return a.col().apply {
-            addView(head(bar, wallet, first, balance = title == null), lp())
-            addView(scroll(body), lp(MATCH, 0, 1f))
-        }
+        return periods(bar, wallet, first, balance = title == null) { k, state -> scroll(body(k, period(first, k)), state = state) }
     }
 
     protected fun empty(text: String) = a.tv(text, 15f, C.SUB).apply { gravity = Gravity.CENTER; setPadding(a.dp(16), a.dp(28), a.dp(16), a.dp(28)) }
 }
 
 class ReportScreen(a: MainActivity, st: Bundle) : ReportBase(a, st) {
-    override fun view(): View {
-        val c = a.col().apply { setPadding(a.dp(14), a.dp(18), a.dp(14), a.dp(24)) }
+    override fun view(): View = frame(null) { k, period ->
+        val data = data(period)
+        val c = a.col().apply { setPadding(a.dp(14), underJump(k, 18), a.dp(14), a.dp(24)) }
         fun pair(name: String, value: Long) = c.addView(a.row().apply {
             addView(a.tv(name, 15f, C.SUB), lp(0, WRAP, 1f))
             addView(a.tv(money(value), 17f))
@@ -56,12 +53,12 @@ class ReportScreen(a: MainActivity, st: Bundle) : ReportBase(a, st) {
         pair("Начальный остаток", data.opening)
         pair("Конечный баланс", data.closing)
         if (data.outside != 0L) pair("Не вошло в отчёт", data.outside)
-        c.addView(profit(), lp().margins(a, t = 18))
-        c.addView(categories(), lp().margins(a, t = 14))
-        return frame(null, c)
+        c.addView(profit(data), lp().margins(a, t = 18))
+        c.addView(categories(data), lp().margins(a, t = 14))
+        c
     }
 
-    private fun profit(): View = a.card().apply {
+    private fun profit(data: Report.Data): View = a.card().apply {
         setPadding(a.dp(14), a.dp(6), a.dp(14), a.dp(20))
         addView(a.row().apply {
             addView(a.tv("Чистая прибыль", 18f, bold = true).apply { isAccessibilityHeading = true }, lp(0, WRAP, 1f))
@@ -76,7 +73,7 @@ class ReportScreen(a: MainActivity, st: Bundle) : ReportBase(a, st) {
         }
     }
 
-    private fun categories(): View = a.card().apply {
+    private fun categories(data: Report.Data): View = a.card().apply {
         setPadding(a.dp(14), a.dp(14), a.dp(14), a.dp(4))
         addView(a.tv("Отчёт по категориям", 16f, bold = true).apply { isAccessibilityHeading = true }, lp())
         val kinds = listOf(Triple(Kind.INCOME, data.incomePie, C.BLUE), Triple(Kind.EXPENSE, data.expensePie, C.RED))
@@ -119,7 +116,8 @@ class ProfitScreen(a: MainActivity, st: Bundle) : ReportBase(a, st) {
         else -> "${b.from.dm()} - ${b.to.dm()}"
     }
 
-    override fun view(): View {
+    override fun view(): View = frame("Обзор") { _, period ->
+        val data = data(period)
         val c = a.col().apply { setBackgroundColor(C.CARD); setPadding(0, a.dp(28), 0, a.dp(24)) }
         c.addView(a.tv("Чистая прибыль", 15.5f, C.SUB).apply { setPadding(a.dp(15), 0, a.dp(15), 0) })
         c.addView(a.tv(money(data.profit), 17f, bold = true).apply { setPadding(a.dp(15), 0, a.dp(15), 0) })
@@ -138,14 +136,15 @@ class ProfitScreen(a: MainActivity, st: Bundle) : ReportBase(a, st) {
                 contentDescription = "${name(b)}: доход ${money(b.income)}, расход ${money(b.expense)}, прибыль ${money(b.profit)}"
             }, lp())
         }
-        return frame("Обзор", c)
+        c
     }
 }
 
 /** Все категории за период с долями; нажатие открывает операции. */
 class CategoryReportScreen(a: MainActivity, st: Bundle) : ReportBase(a, st) {
-    override fun view(): View {
-        val c = a.col().apply { setBackgroundColor(C.CARD); setPadding(a.dp(14), a.dp(14), a.dp(14), a.dp(24)) }
+    override fun view(): View = frame("Отчёт по категориям") { k, period ->
+        val data = data(period)
+        val c = a.col().apply { setBackgroundColor(C.CARD); setPadding(a.dp(14), underJump(k, 14), a.dp(14), a.dp(24)) }
         if (!st.containsKey("kind")) st.putInt("kind", 1)
         val kind = if (st.getInt("kind") == 0) Kind.INCOME else Kind.EXPENSE
         c.addView(a.chips(listOf("Доход", "Расход"), st.getInt("kind")) { st.putInt("kind", it); a.render() }, lp())
@@ -169,7 +168,7 @@ class CategoryReportScreen(a: MainActivity, st: Bundle) : ReportBase(a, st) {
                 }, lp())
             }
         }
-        return frame("Отчёт по категориям", c)
+        c
     }
 }
 

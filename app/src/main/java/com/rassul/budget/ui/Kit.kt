@@ -180,16 +180,26 @@ class Field(c: Context, label: String, value: String, type: Int, onChange: (Stri
     }
 }
 
-fun Context.chips(options: List<String>, selected: Int, onSelect: (Int) -> Unit): LinearLayout = row().apply {
+/** [live] — выбор перекрашивается на месте, без перестройки экрана. */
+fun Context.chips(options: List<String>, selected: Int, live: Boolean = false, onSelect: (Int) -> Unit): LinearLayout = row().apply {
     background = shape(C.PRESS, 10)
     setPadding(dp(3), dp(3), dp(3), dp(3))
     options.forEachIndexed { i, s ->
         addView(tv(s, 15f, if (i == selected) C.TEXT else C.SUB, i == selected).also {
             it.gravity = Gravity.CENTER
             it.minHeight = dp(42)
-            if (i == selected) it.background = shape(0xFF48484A.toInt(), 8)
+            it.background = shape(if (i == selected) 0xFF48484A.toInt() else 0, 8)
             it.isSelected = i == selected
-            it.click(8) { onSelect(i) }
+            it.click(8) {
+                if (live) for (k in 0 until childCount) (getChildAt(k) as TextView).let { t ->
+                    val on = k == i
+                    t.background = shape(if (on) 0xFF48484A.toInt() else 0, 8)
+                    t.isSelected = on
+                    t.setTextColor(if (on) C.TEXT else C.SUB)
+                    t.typeface = Typeface.create(Typeface.DEFAULT, if (on) 600 else 400, false)
+                }
+                onSelect(i)
+            }
         }, lp(0, MATCH, 1f))
     }
 }
