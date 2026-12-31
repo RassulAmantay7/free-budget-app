@@ -8,7 +8,7 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
-    <color name="bg_start">#FF0F1115</color>
-    <color name="accent">#FF2FBF71</color>
+    <color name="bg_start">#FF1C1C1E</color>
+    <color name="accent">#FF2DB84B</color>
     <color name="ic_bg">#FF14352A</color>
 </resources>

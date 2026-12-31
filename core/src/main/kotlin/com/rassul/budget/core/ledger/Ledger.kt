@@ -65,6 +65,6 @@ object Ledger {
     fun categoryPath(book: Book, c: Category): String =
         c.parentId?.let { book.categories[it]?.name + " · " + c.name } ?: c.name
 
-    private fun oneCurrency(scope: List<Wallet>) =
+    internal fun oneCurrency(scope: List<Wallet>) =
         require(scope.map { it.currency }.distinct().size <= 1) { "Общий итог по разным валютам появится в сборке 4" }
 }

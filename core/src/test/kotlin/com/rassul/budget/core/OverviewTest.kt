@@ -82,7 +82,7 @@ class OverviewTest {
 
     @Test fun scale() {
         fun l(m: Long, e: Int = 2) = Overview.scale(m, e)!!.labels.joinToString("/")
-        assertEquals("0/400/800/1.2 K/1.6 K", l(147100)); assertEquals("0/400/800/1.2 K/1.6 K", l(160000))
+        assertEquals("0/400/800/1.2 K/1.6 K", l(152600)); assertEquals("0/400/800/1.2 K/1.6 K", l(160000))
         assertEquals("0/500/1 K/1.5 K/2 K", l(160001)); assertEquals("0/250/500/750/1 K", l(100000))
         assertEquals("0/300/600/900/1.2 K", l(100001)); assertEquals("0/15/30/45/60", l(4001))
         assertEquals("0/1/2/3/4", l(1)); assertEquals("0/1.5 K/3 K/4.5 K/6 K", l(5234, 0))
@@ -90,7 +90,7 @@ class OverviewTest {
     }
 
     @Test fun showLikeMoneyLover() {
-        assertEquals("€\u00A0512.07", Money.show(51207, eur, true)); assertEquals("1,234.56", Money.show(123456, eur))
+        assertEquals("€\u00A0812.07", Money.show(81207, eur, true)); assertEquals("1,526.14", Money.show(152614, eur))
         assertEquals("-365", Money.show(-36500, eur)); assertEquals("30.3", Money.show(3030, eur)); assertEquals("0.05", Money.show(5, eur))
         assertEquals("0", Money.show(0, eur)); assertEquals("-€\u00A05", Money.show(-500, eur, true)); assertEquals("1,234,567", Money.show(1234567, Currency.of("JPY")))
     }

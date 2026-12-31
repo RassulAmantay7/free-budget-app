@@ -29,7 +29,7 @@ object Overview {
 
     /** Накопленные расход и доход месяца и среднее прошлых месяцев (docs/math.md, 9.1). */
     fun trend(book: Book, walletId: Long?, today: LocalDate, exp: Int): Trend {
-        val ids = Ledger.scope(book, walletId).mapTo(HashSet()) { it.id }
+        val ids = Ledger.scope(book, walletId).also(Ledger::oneCurrency).mapTo(HashSet()) { it.id }
         val seen = book.txns.values.filter { it.walletId in ids && it.date <= today }
         val now = YearMonth.from(today)
         val first = seen.minOfOrNull { it.date }?.let { YearMonth.from(it) }
@@ -55,23 +55,28 @@ object Overview {
 
     private val STEPS = listOf("10", "15", "20", "25", "30", "40", "50", "60", "80").map { BigInteger(it) }
 
-    /** Наименьший «круглый» шаг, при котором четырёх делений хватает (docs/math.md, 9.4). null — рисовать нечего. */
-    fun scale(max: Long, exp: Int): Scale? {
-        if (max <= 0) return null
-        val unit = BigInteger.TEN.pow(exp); val m = BigInteger.valueOf(max); val four = BigInteger.valueOf(4)
+    /** Наименьший «круглый» шаг в основных единицах, при котором [parts] делений не меньше [max] (docs/math.md, 9.4). */
+    internal fun step(max: BigInteger, parts: Long, exp: Int): BigInteger {
+        val k = BigInteger.valueOf(parts) * BigInteger.TEN.pow(exp)
         var pow = BigInteger.ONE
         while (true) {
             for (s in STEPS) {
                 val (h, rest) = (s * pow).divideAndRemainder(BigInteger.TEN)
-                if (rest.signum() != 0 || four * h * unit < m) continue
-                val ticks = (0L..4L).map { h * BigInteger.valueOf(it) }
-                return Scale(ticks.map { (it * unit).longValueExact() }, ticks.map { label(it) })
+                if (rest.signum() == 0 && k * h >= max) return h
             }
             pow *= BigInteger.TEN
         }
     }
 
-    private fun label(v: BigInteger): String {
+    /** Шкала из четырёх делений. null — рисовать нечего. */
+    fun scale(max: Long, exp: Int): Scale? {
+        if (max <= 0) return null
+        val h = step(BigInteger.valueOf(max), 4, exp)
+        val ticks = (0L..4L).map { h * BigInteger.valueOf(it) }
+        return Scale(ticks.map { (it * BigInteger.TEN.pow(exp)).longValueExact() }, ticks.map { label(it) })
+    }
+
+    internal fun label(v: BigInteger): String {
         for ((p, s) in listOf(12 to "T", 9 to "B", 6 to "M", 3 to "K")) if (v >= BigInteger.TEN.pow(p))
             return v.toBigDecimal().movePointLeft(p).stripTrailingZeros().toPlainString() + " " + s
         return v.toString()
@@ -79,7 +84,7 @@ object Overview {
 
     /** Крупнейшие расходы; подкатегории складываются в родителя (docs/math.md, 9.2). */
     fun top(book: Book, walletId: Long?, type: PeriodType, today: LocalDate, count: Int = 3): Top {
-        val ids = Ledger.scope(book, walletId).mapTo(HashSet()) { it.id }
+        val ids = Ledger.scope(book, walletId).also(Ledger::oneCurrency).mapTo(HashSet()) { it.id }
         val p = Period.of(type, today)
         val list = book.txns.values.filter {
             it.walletId in ids && it.date >= p.from && it.date <= today && !it.excludeReport && book.categories[it.categoryId]?.kind == Kind.EXPENSE
