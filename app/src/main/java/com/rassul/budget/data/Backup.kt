@@ -9,10 +9,11 @@ import java.io.File
 
 /** Копия — сама база одним файлом. Файл не зашифрован, об этом предупреждает экран (FR-55, FR-56). */
 object Backup {
-    fun write(context: Context, db: Db, to: Uri) {
-        val tmp = File(context.cacheDir, "backup.tmp").apply { delete() }
+    /** Данные заняты только на время снимка: запись в облако может быть долгой. */
+    fun write(context: Context, db: () -> Db, to: Uri) {
+        val tmp = File.createTempFile("backup", null, context.cacheDir).apply { delete() }
         try {
-            db.writableDatabase.execSQL("VACUUM INTO ?", arrayOf(tmp.path))
+            synchronized(context.applicationContext) { db().writableDatabase.execSQL("VACUUM INTO ?", arrayOf(tmp.path)) }
             verify(tmp)
             (context.contentResolver.openOutputStream(to, "wt") ?: throw BookError("Не удалось записать файл")).use { o -> tmp.inputStream().use { it.copyTo(o) } }
         } finally { tmp.delete() }

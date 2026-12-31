@@ -17,12 +17,14 @@ object Repeats {
     class Result(val book: Book, val created: Int, val issues: List<Issue>)
 
     /** Дата № k от исходной: 31-е число не «съезжает» после февраля. */
-    fun date(r: Rule, k: Int): LocalDate = (k.toLong() * r.every).let {
-        when (r.unit) {
-            RepeatUnit.DAY -> r.start.plusDays(it)
-            RepeatUnit.WEEK -> r.start.plusWeeks(it)
-            RepeatUnit.MONTH -> r.start.plusMonths(it)
-            RepeatUnit.YEAR -> r.start.plusYears(it)
+    fun date(r: Rule, k: Int): LocalDate = step(r.start, r.every, r.unit, k)
+
+    internal fun step(start: LocalDate, every: Int, unit: RepeatUnit, k: Int): LocalDate = (k.toLong() * every).let {
+        when (unit) {
+            RepeatUnit.DAY -> start.plusDays(it)
+            RepeatUnit.WEEK -> start.plusWeeks(it)
+            RepeatUnit.MONTH -> start.plusMonths(it)
+            RepeatUnit.YEAR -> start.plusYears(it)
         }
     }
 

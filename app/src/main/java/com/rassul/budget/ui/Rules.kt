@@ -18,7 +18,7 @@ import java.time.LocalDate
 private val ON_DAYS = listOf("понедельникам", "вторникам", "средам", "четвергам", "пятницам", "субботам", "воскресеньям")
 
 /** «Каждый месяц» / «Раз в 3 месяца». */
-private fun every(k: Int, unit: RepeatUnit): String = if (k == 1) when (unit) {
+internal fun every(k: Int, unit: RepeatUnit): String = if (k == 1) when (unit) {
     RepeatUnit.DAY -> "Каждый день"
     RepeatUnit.WEEK -> "Каждую неделю"
     RepeatUnit.MONTH -> "Каждый месяц"

@@ -54,6 +54,9 @@ class Db(context: Context, name: String = NAME) : SQLiteOpenHelper(context, name
                     LocalDate.parse(getString(7)), textOrNull(8)?.let(LocalDate::parse), getString(9), flag(10), longOrNull(11), longOrNull(12), getLong(13), getInt(14))
             }.associateBy { it.id },
             photos = db.rows("SELECT id,data FROM photo ORDER BY id") { Photo(getLong(0), getString(1)) }.associateBy { it.id },
+            reminders = db.rows("SELECT id,text,start,minute,every,unit,seen,active FROM reminder ORDER BY id") {
+                Reminder(getLong(0), getString(1), LocalDate.parse(getString(2)), getInt(3), getInt(4), RepeatUnit.valueOf(getString(5)), getInt(6), flag(7))
+            }.associateBy { it.id },
             nextId = db.rows("SELECT value FROM meta WHERE key='next_id'") { getString(0).toLong() }.firstOrNull() ?: 1L,
         )
     }
@@ -102,6 +105,10 @@ class Db(context: Context, name: String = NAME) : SQLiteOpenHelper(context, name
                     "to_wallet_id" to it.toWalletId, "into_amount" to it.into, "fee" to it.fee, "done" to it.done)
             }
             db.put("photo", BookDiff.table(old.photos, new.photos)) { cv("id" to it.id, "data" to it.data) }
+            db.put("reminder", BookDiff.table(old.reminders, new.reminders)) {
+                cv("id" to it.id, "text" to it.text, "start" to it.start, "minute" to it.minute, "every" to it.every, "unit" to it.unit.name,
+                    "seen" to it.seen, "active" to it.on)
+            }
             db.replaceOrThrow("meta", null, cv("key" to "next_id", "value" to new.nextId.toString()))
             // Отказ внешних ключей на COMMIT оставил бы транзакцию открытой, поэтому проверяем заранее.
             check(db.rows("PRAGMA foreign_key_check") { 1 }.isEmpty()) { "Нарушены связи в базе" }

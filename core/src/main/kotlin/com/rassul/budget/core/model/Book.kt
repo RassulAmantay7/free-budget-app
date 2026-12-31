@@ -3,11 +3,14 @@ package com.rassul.budget.core.model
 import com.rassul.budget.core.ledger.Budgets
 import com.rassul.budget.core.ledger.Debts
 import com.rassul.budget.core.ledger.Ledger
+import com.rassul.budget.core.ledger.Reminders
 import com.rassul.budget.core.ledger.Repeats
 import com.rassul.budget.core.money.Currency
 import com.rassul.budget.core.money.Money
 import com.rassul.budget.core.period.Period
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Неизменяемый снимок всех данных. Каждое действие возвращает новый снимок, а :app записывает
@@ -26,6 +29,7 @@ data class Book(
     val budgets: Map<Long, Budget> = emptyMap(),
     val rules: Map<Long, Rule> = emptyMap(),
     val photos: Map<Long, Photo> = emptyMap(),
+    val reminders: Map<Long, Reminder> = emptyMap(),
     val nextId: Long = 1,
     /** Только у приведённого снимка: исходные данные, из которых он посчитан. */ val source: Book? = null,
 ) {
@@ -278,6 +282,30 @@ data class Book(
     }
 
     fun deleteRule(id: Long): Book = copy(rules = rules - id)
+
+    // --- Напоминания (docs/math.md, 16) ---
+    fun putReminder(reminder: Reminder, now: Instant, zone: ZoneId): Book {
+        val r = reminder.copy(text = reminder.text.trim())
+        if (r.text.isEmpty()) throw BookError("Напишите, о чём напомнить")
+        if (r.text.length > 200) throw BookError("Слишком длинный текст: до 200 знаков")
+        if (r.every !in 0..999) throw BookError("Повтор — от 1 до 999")
+        require(r.minute in 0..1439)
+        if (r.start !in Period.MIN_DATE..Period.MAX_DATE) throw BookError("Дата вне допустимых пределов")
+        val old = if (r.id == 0L) null else reminders[r.id] ?: throw BookError("Напоминание не найдено")
+        val same = old != null && old.start == r.start && old.minute == r.minute && old.every == r.every && (r.every == 0 || old.unit == r.unit)
+        val seen = if (same && (old!!.on || !r.on)) old.seen else {
+            val past = Reminders.passed(r, now, zone)
+            if (r.on && Reminders.at(r, past, zone) == null) throw BookError("Это время уже прошло, выберите другое")
+            past
+        }
+        val id = old?.id ?: nextId
+        return copy(reminders = reminders + (id to r.copy(id = id, seen = seen)), nextId = if (old == null) nextId + 1 else nextId)
+    }
+
+    /** «Готово» для показанного момента [k]. */
+    fun doneReminder(id: Long, k: Int): Book = reminders[id]?.takeIf { it.seen <= k }?.let { copy(reminders = reminders + (id to it.copy(seen = k + 1))) } ?: this
+
+    fun deleteReminder(id: Long): Book = copy(reminders = reminders - id)
 
     /** Операция правила на дату [date] вместе с отметкой о ней. */
     internal fun perform(r: Rule, date: LocalDate): Book {

@@ -53,11 +53,15 @@ class FxTest {
         for (s in listOf("", "0", "0,000", "-1", "+1", "1e3", ".5", "1.2.3", "abc", "1234567890", "0.123456789")) assertNull(s, Fx.parse(s))
         fails("больше нуля") { rates("USD" to "0") }; fails("евро") { Book().setRate(Fx.EUR, "2", T) }
         val b = Fx.seed(Book().addWallet("Иены", c("JPY"), 0).addWallet("Т", c("KZT"), 0))
-        assertEquals(setOf("EUR", "USD", "KZT", "JPY"), b.rates.values.map { it.currency.code }.toSet())
+        assertEquals(setOf("EUR", "USD", "KZT", "CNY", "JPY"), b.rates.values.map { it.currency.code }.toSet())
         assertEquals(listOf("JPY"), b.rates.values.filter { it.main }.map { it.currency.code }); assertEquals("JPY", b.main.code)
         val q = b.rates.values.associate { it.currency.code to it.perEur }
         assertEquals("1", q["EUR"]); assertNull(q["JPY"])
         assertEquals(BigDecimal("483.98").divide(BigDecimal("456.76"), 8, RoundingMode.HALF_UP), BigDecimal(q["USD"]))
+        assertEquals(BigDecimal("483.98").divide(BigDecimal("68.53"), 8, RoundingMode.HALF_UP), BigDecimal(q["CNY"]))
+        // база версии 0.4: юаня не было, свои курсы и основная валюта остаются
+        val old = b.setRate(c("USD"), "1.5", T).let { x -> x.copy(rates = x.rates.filterValues { it.currency.code != "CNY" }) }
+        val up = Fx.seed(old); assertEquals(old.rates, up.rates.filterValues { it.currency.code != "CNY" }); assertEquals(b.rates.size, up.rates.size); assertEquals("JPY", up.main.code)
         assertSame(b, Fx.seed(b)); assertEquals(Fx.EUR, Fx.seed(Book()).main)
         assertEquals("KZT", Fx.seed(Book()).addWallet("Т", c("KZT"), 0).addWallet("Е", Fx.EUR, 0).main.code)
         assertEquals(Schema.VERSION, Schema.steps.size)

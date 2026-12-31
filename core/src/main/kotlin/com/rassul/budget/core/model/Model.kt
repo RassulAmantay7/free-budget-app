@@ -48,6 +48,15 @@ data class Rule(
     val excludeReport: Boolean = false, val toWalletId: Long? = null, val into: Long? = null, val fee: Long = 0, val done: Int = 0,
 )
 
+/**
+ * Напоминание (docs/math.md, 16). [minute] — местное время, минут от полуночи; [every] = 0 — один раз.
+ * [seen] — сколько первых моментов уже обработано.
+ */
+data class Reminder(
+    val id: Long, val text: String, val start: LocalDate, val minute: Int, val every: Int, val unit: RepeatUnit,
+    val seen: Int = 0, val on: Boolean = true,
+)
+
 /** Картинка кошелька: JPEG в Base64. Кошелёк ссылается на неё значком «photo:номер». */
 data class Photo(val id: Long, val data: String)
 

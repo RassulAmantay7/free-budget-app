@@ -320,7 +320,7 @@ abstract class FormScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         }, "$label: $value", f)
 
     private fun chooseCurrency() {
-        val names = mapOf("EUR" to "Евро", "USD" to "Доллар", "KZT" to "Тенге")
+        val names = mapOf("EUR" to "Евро", "USD" to "Доллар", "KZT" to "Тенге", "CNY" to "Юань")
         val list = (Fx.CHOICE + walletCurrency + entry).distinct()
         a.sheet("Валюта суммы", list.map { c ->
             Item(listOfNotNull(names[c.code] ?: c.code, symbol(c).takeIf { it != c.code }).joinToString(" "), sub = c.code, checked = c == entry) {

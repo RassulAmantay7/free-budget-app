@@ -2,7 +2,7 @@ package com.rassul.budget.core.schema
 
 /** Схема SQLite. Деньги — целые минимальные единицы, даты — текст ГГГГ-ММ-ДД. */
 object Schema {
-    const val VERSION = 3
+    const val VERSION = 4
 
     /** Шаги миграций: элемент i переводит базу из версии i в i + 1. */
     val steps: List<List<String>> = listOf(
@@ -41,6 +41,11 @@ object Schema {
                every INTEGER NOT NULL, unit TEXT NOT NULL, start TEXT NOT NULL, finish TEXT, note TEXT NOT NULL, exclude_report INTEGER NOT NULL,
                to_wallet_id INTEGER, into_amount INTEGER, fee INTEGER NOT NULL, done INTEGER NOT NULL)""",
             "CREATE TABLE photo(id INTEGER PRIMARY KEY, data TEXT NOT NULL)",
+        ),
+        // 0.5: напоминания
+        listOf(
+            """CREATE TABLE reminder(id INTEGER PRIMARY KEY, text TEXT NOT NULL, start TEXT NOT NULL, minute INTEGER NOT NULL, every INTEGER NOT NULL,
+               unit TEXT NOT NULL, seen INTEGER NOT NULL, active INTEGER NOT NULL)""",
         ),
     )
 }

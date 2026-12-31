@@ -12,6 +12,9 @@ class App : Application() {
     private var db: Db? = null
     private var current: Book? = null
 
+    val notices by lazy { Notices(this) }
+    val copies by lazy { com.rassul.budget.data.AutoBackup(this) }
+
     val base: Db @Synchronized get() = db ?: Db(this).also { db = it }
     val book: Book @Synchronized get() = current ?: load().also { current = it }
 
@@ -42,6 +45,7 @@ class App : Application() {
         val old = book
         val new = f(old)
         if (new !== old) { base.save(old, new); current = new }
+        if (new.reminders !== old.reminders) notices.schedule()
         return new
     }
 

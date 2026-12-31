@@ -2,6 +2,7 @@ package com.rassul.budget.ui
 
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
@@ -21,6 +22,8 @@ import java.time.format.DateTimeFormatter
 private const val PICK_IMPORT = 1
 private const val SAVE_COPY = 2
 private const val OPEN_COPY = 3
+private const val AUTO_FOLDER = 4
+private const val AUTO_FILE = 5
 
 private fun Screen.menuRow(icon: String, title: String, f: () -> Unit): View = a.row().apply {
     setBackgroundColor(C.CARD)
@@ -39,6 +42,7 @@ class ProfileScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         body.addView(menuRow("box", "Категории") { a.push("cats") }, lp())
         body.addView(menuRow("globe", "Валюты и курсы") { a.push("rates") }, lp())
         body.addView(menuRow("date", "Регулярные операции") { a.push("rules") }, lp())
+        body.addView(menuRow("bell", "Напоминания") { a.push("reminders") }, lp())
         body.addView(menuRow("family", "Должники") { a.push("debts") }, lp())
         body.addView(a.line(65))
         body.addView(menuRow("import", "Импорт из Money Lover") { a.push("import") }, lp())
@@ -54,8 +58,8 @@ class AboutScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         val body = a.col().apply { setBackgroundColor(C.CARD); setPadding(a.dp(20), a.dp(20), a.dp(20), a.dp(24)) }
         body.addView(a.tv("Бюджет", 22f, bold = true), lp())
         body.addView(a.tv("Версия $version", 14f, C.SUB), lp())
-        body.addView(a.tv("Учёт доходов и расходов. Приложение не выходит в интернет и не просит разрешений: данные хранятся только на телефоне. " +
-            "Чтобы не потерять их, время от времени сохраняйте резервную копию."), lp().margins(a, t = 16))
+        body.addView(a.tv("Учёт доходов и расходов. Приложение не выходит в интернет: данные хранятся только на телефоне. " +
+            "Чтобы не потерять их, включите автоматическую копию: «Профиль» → «Резервная копия». Уведомления нужны только для напоминаний."), lp().margins(a, t = 16))
         return page(a.topBar("О приложении", { a.pop() }), body)
     }
 }
@@ -253,19 +257,65 @@ class BackupScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         body.addView(a.tv("Файл не зашифрован: кто получит его, увидит все операции.", 15f, C.AMBER), lp().margins(a, t = 8))
         if (book.wallets.isNotEmpty()) body.addView(a.button("Сохранить копию") { a.createFile("budget-$today.db", SAVE_COPY) }, lp().margins(a, t = 20))
         body.addView(a.button("Восстановить из копии", false) { a.openFile(OPEN_COPY) }, lp().margins(a, t = 12))
+        if (book.wallets.isNotEmpty()) body.addView(auto(), lp().margins(a, t = 24))
         return page(a.topBar("Резервная копия", { a.pop() }), body)
+    }
+
+    /** Автоматическая копия: место, как часто, когда была последняя. */
+    private fun auto(): View = a.card().apply {
+        val copies = a.app.copies
+        setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(16))
+        addView(a.tv("Автоматическая копия", 17f, bold = true).apply { isAccessibilityHeading = true })
+        if (copies.target == null) {
+            addView(a.tv("Приложение само будет сохранять копию раз в неделю. Срок можно поменять.", 14f, C.SUB), lp().margins(a, t = 4, b = 14))
+            addView(a.button("Включить", f = ::choosePlace), lp())
+            return@apply
+        }
+        addView(a.tv((if (copies.folder) "Папка: ${copies.name}. Хранятся 5 последних копий." else "Файл: ${copies.name}. Каждая копия заменяет прежнюю."), 14f, C.SUB), lp().margins(a, t = 4))
+        addView(a.tv(copies.last?.let { "Последняя копия: ${it.long()}" } ?: "Копии ещё не было", 14f, C.SUB), lp())
+        copies.error?.let { addView(a.tv(it, 14f, C.AMBER), lp().margins(a, t = 4)) }
+        val every = com.rassul.budget.core.ledger.AutoCopy.DAYS
+        addView(a.chips(listOf("День", "Неделя", "Месяц"), every.indexOf(copies.days), live = true) { copies.days = every[it] }, lp().margins(a, t = 12))
+        addView(a.button("Сделать копию сейчас", false, f = ::copyNow), lp().margins(a, t = 12))
+        addView(a.link("Другое место", f = ::choosePlace), lp().margins(a, t = 4))
+        addView(a.link("Выключить", C.RED) { copies.off(); a.app.notices.schedule(); a.render() }, lp())
+    }
+
+    private fun choosePlace() {
+        a.sheet("Куда сохранять", listOf(
+            Item("Папка на телефоне", sub = "5 последних копий. Если телефон потеряется, они пропадут вместе с ним") { a.pickFolder(AUTO_FOLDER) },
+            Item("Один файл", sub = "Можно в облаке, если его приложение есть в списке выбора") { a.createFile("budget-auto.db", AUTO_FILE) },
+        ))
+    }
+
+    private fun copyNow() = a.background("Сохраняю копию…", { a.app.copies.run(today, force = true) }) { ok ->
+        a.app.notices.schedule()
+        a.render()
+        if (ok) a.snackbar("Копия сохранена")
+    }
+
+    private fun nameOf(uri: Uri, folder: Boolean): String {
+        val doc = if (folder) DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri)) else uri
+        return try { a.contentResolver.query(doc, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } } catch (_: Exception) { null }
+            ?: "выбранное место"
     }
 
     override fun onFile(code: Int, uri: Uri) {
         val app = a.app
         val context = a.applicationContext
-        if (code == SAVE_COPY) a.background("Сохраняю копию…", { synchronized(app) { Backup.write(context, app.base, uri) } }) { a.snackbar("Копия сохранена") }
+        if (code == AUTO_FOLDER || code == AUTO_FILE) {
+            try { app.copies.choose(uri, code == AUTO_FOLDER, nameOf(uri, code == AUTO_FOLDER)) }
+            catch (e: SecurityException) { a.message("Это место не разрешает сохранять копии без вас. Выберите другое."); return }
+            copyNow()
+        }
+        if (code == SAVE_COPY) a.background("Сохраняю копию…", { Backup.write(context, { app.base }, uri) }) { a.snackbar("Копия сохранена") }
         if (code == OPEN_COPY) a.ask("Восстановить из копии?", "Все данные в приложении будут заменены данными из файла.", "Заменить") {
             a.background("Восстанавливаю…", {
                 synchronized(app) {
                     try { Backup.restore(context, app.base, uri) } finally { app.reopen() }
                 }
             }) {
+                app.notices.reset()
                 a.prefs.edit().remove("opsWallet").remove("lastWallet").apply()
                 a.tab("home")
                 a.snackbar("Данные восстановлены")

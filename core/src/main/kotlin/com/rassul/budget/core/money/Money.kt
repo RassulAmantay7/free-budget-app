@@ -18,7 +18,7 @@ data class Currency(val code: String, val exp: Int) {
 object Money {
     /** Предел модуля одной суммы: 10^13 минимальных единиц (docs/math.md, раздел 1). */
     const val MAX = 10_000_000_000_000L
-    private val SYMBOL = mapOf("EUR" to "€", "USD" to "$", "KZT" to "₸", "RUB" to "₽", "GBP" to "£")
+    private val SYMBOL = mapOf("EUR" to "€", "USD" to "$", "KZT" to "₸", "CNY" to "¥", "RUB" to "₽", "GBP" to "£")
 
     fun inRange(x: Long) = x in -MAX..MAX
 

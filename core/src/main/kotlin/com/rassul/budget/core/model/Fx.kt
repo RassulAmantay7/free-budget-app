@@ -10,13 +10,14 @@ import java.math.RoundingMode
 object Fx {
     val EUR = Currency.of("EUR")
     /** Валюты, которые предлагаются на выбор. */
-    val CHOICE = listOf("EUR", "USD", "KZT").map { Currency.of(it) }
+    val CHOICE = listOf("EUR", "USD", "KZT", "CNY").map { Currency.of(it) }
 
     /**
      * Начальные курсы — официальные Национального банка Казахстана на 01.01.2027 (ifin.kz/nbrk):
      * 1 EUR = 483,98 KZT, 1 USD = 456,76 KZT, откуда 1 EUR = 483,98 / 456,76 = 1,05959366 USD.
+     * 1 CNY = 68,53 KZT (airpress.kz, курсы Нацбанка на 01.01.2027), откуда 1 EUR = 483,98 / 68,53 = 7,06230848 CNY.
      */
-    private val START = mapOf("USD" to "1.05959366", "KZT" to "483.98")
+    private val START = mapOf("USD" to "1.05959366", "KZT" to "483.98", "CNY" to "7.06230848")
     private const val START_DATE = "2027-01-01"
     /** Предел пересчитанной величины: больше — почти наверняка ошибка в курсе. С запасом помещается в Long. */
     private val LIMIT = BigInteger.TEN.pow(16)
@@ -24,12 +25,12 @@ object Fx {
     /** Номер строки курса выводится из кода валюты. */
     internal fun id(c: Currency): Long = c.code.fold(0L) { a, ch -> a * 26 + (ch - 'A') } + 1
 
-    /** Базе без таблицы курсов (новой или из версии 0.2) даёт три валюты с начальными курсами. */
+    /** Базе без таблицы курсов (новой или из версии 0.2) даёт валюты [CHOICE] с начальными курсами, прежней — только недостающие. */
     fun seed(book: Book): Book {
-        if (book.rates.isNotEmpty()) return book
+        val known = book.rates.values.mapTo(HashSet()) { it.currency }
         var b = book
         val main = book.main
-        val all = (CHOICE + book.wallets.values.map { it.currency }).distinct()
+        val all = (CHOICE + if (known.isEmpty()) book.wallets.values.map { it.currency } else emptyList()).distinct() - known
         for (c in all) b = b.copy(rates = b.rates + (id(c) to Rate(id(c), c, if (c == EUR) "1" else START[c.code], if (c.code in START) START_DATE else "", c == main)))
         return b
     }

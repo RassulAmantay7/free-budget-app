@@ -39,6 +39,7 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     override fun view(): View {
         val c = a.col().apply { setPadding(a.dp(14), a.dp(6), a.dp(14), a.dp(24)) }
         header(c)
+        notices(c)
         walletsCard(c)
         section(c, "Отчёт за этот месяц", "Отчёты") { openMonthReport("report") }
         report(c)
@@ -69,6 +70,35 @@ class HomeScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
                 lp(WRAP, WRAP).margins(a, 4, 0, 0, if (note == null) 4 else 0))
         }
         note?.let { c.addView(it, lp().margins(a, 4, 0, 0, 10)) }
+    }
+
+    /** Наступившие напоминания и предупреждения; без них карточки нет. */
+    private fun notices(c: LinearLayout) {
+        val list = a.app.notices.list(hide = hide)
+        if (list.isEmpty()) return
+        a.app.notices.shown(list)
+        val card = a.card()
+        card.addView(a.row().apply {
+            setPadding(a.dp(14), 0, a.dp(8), 0)
+            addView(a.tv("Напоминания", 17f, bold = true).apply { isAccessibilityHeading = true }, lp(0, WRAP, 1f))
+            addView(a.link("Настроить") { a.push("reminders") }.apply { setPadding(a.dp(6), 0, a.dp(6), 0) })
+        }, lp())
+        for (n in list) {
+            card.addView(a.line(14))
+            card.addView(a.row().apply {
+                minimumHeight = a.dp(60)
+                setPadding(a.dp(16), a.dp(8), a.dp(8), a.dp(8))
+                addView(a.col().apply {
+                    addView(a.tv(n.title, 15.5f, bold = true).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END })
+                    addView(a.tv(n.text, 14f, if (n.key == "copy") C.AMBER else C.SUB))
+                }, lp(0, WRAP, 1f))
+                if (n.key != "copy") addView(a.link("Готово") { a.app.notices.done(n); a.render() }.apply {
+                    setPadding(a.dp(8), 0, a.dp(8), 0); contentDescription = "Готово: ${n.title}"
+                })
+                click(14) { a.push(n.route) { putLong("id", n.id) } }
+            }, lp())
+        }
+        c.addView(card, lp().margins(a, b = 12))
     }
 
     private fun section(c: LinearLayout, title: String, link: String? = null, f: () -> Unit = {}) {

@@ -42,6 +42,7 @@ class MainActivity : Activity() {
         state?.getParcelableArrayList("stack", Bundle::class.java)?.let { stack = it }
         state?.getBundle("tabs")?.let { tabStates = it }
         if (stack.isEmpty()) stack.add(route("home"))
+        if (state == null) follow(intent)
 
         val root = col().apply { setBackgroundColor(C.CARD) }
         content = FrameLayout(this)
@@ -72,8 +73,40 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (today != LocalDate.now() || runRules()) render()
+        val stale = stack.last().getString("r") in LIVE // за время отсутствия могло наступить напоминание
+        if (today != LocalDate.now() || runRules() || stale) render()
+        // копия, если пора, и будильник: после обновления или сбоя он мог пропасть
+        Thread { app.notices.schedule(); if (app.copies.run(LocalDate.now()) || app.copies.error != null) app.notices.push() }.start()
     }
+
+    override fun onStop() {
+        super.onStop()
+        Thread { app.notices.push() }.start()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (busy == null && follow(intent)) render()
+    }
+
+    /** Переход из уведомления к его записи. */
+    private fun follow(i: Intent?): Boolean {
+        val name = i?.getStringExtra("route")?.takeIf { it in FROM_NOTICE } ?: return false
+        i.removeExtra("route")
+        stack = arrayListOf(tabStates.getBundle("home") ?: route("home").also { tabStates.putBundle("home", it) }, route(name) { putLong("id", i.getLongExtra("id", 0)) })
+        return true
+    }
+
+    /** Первый раз — системный вопрос, дальше — настройки уведомлений телефона. */
+    fun askNotices() {
+        if (app.notices.allowed) return
+        if (!prefs.getBoolean("askedNotices", false)) {
+            prefs.edit().putBoolean("askedNotices", true).apply()
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        } else startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) = render()
 
     /** Записывает наступившие регулярные операции; true — что-то создано. */
     private fun runRules(allowed: Set<Long> = emptySet()): Boolean {
@@ -261,6 +294,8 @@ class MainActivity : Activity() {
     fun createFile(name: String, code: Int) =
         pick(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name), code)
 
+    fun pickFolder(code: Int) = pick(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), code)
+
     private fun pick(i: Intent, code: Int) {
         try { startActivityForResult(i, code) } catch (e: android.content.ActivityNotFoundException) { message("На телефоне нет приложения для выбора файлов") }
     }
@@ -271,5 +306,9 @@ class MainActivity : Activity() {
         if (resultCode == RESULT_OK) screen?.onFile(requestCode, uri)
     }
 
-    companion object { val TABS = setOf("home", "ops", "wallets", "budgets", "profile") }
+    companion object {
+        val TABS = setOf("home", "ops", "wallets", "budgets", "profile")
+        private val LIVE = setOf("home", "reminders", "backup")
+        private val FROM_NOTICE = setOf("reminder", "rule", "budget", "backup")
+    }
 }

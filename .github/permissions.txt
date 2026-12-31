@@ -1,1 +1,4 @@
-# Точный список разрешений APK, по одному в строке. Сборка 1: пусто.
+# Точный список разрешений APK, по одному в строке. INTERNET запрещён всегда.
+android.permission.POST_NOTIFICATIONS
+android.permission.RECEIVE_BOOT_COMPLETED
+android.permission.USE_EXACT_ALARM
