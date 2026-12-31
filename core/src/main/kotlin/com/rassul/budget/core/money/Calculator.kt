@@ -44,7 +44,8 @@ object Calculator {
                 frac = s.substring(fs, i)
             }
             if (whole.isEmpty() && frac.isEmpty()) throw Stop(if (i == s.length && st == i) Error.INCOMPLETE else Error.SYNTAX)
-            if (whole.length > 13) throw Stop(Error.TOO_BIG)
+            // Точный предел проверяется после расчёта; здесь — только защита от огромных чисел.
+            if (whole.trimStart('0').length > 14) throw Stop(Error.TOO_BIG)
             if (frac.length > 8) throw Stop(Error.SYNTAX)
             return Frac(BigInteger("0$whole$frac"), BigInteger.TEN.pow(frac.length))
         }

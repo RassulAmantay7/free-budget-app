@@ -35,7 +35,7 @@ class MoneyTest {
     @Test fun calculator() {
         ok("1200+350", 155000); ok("2+3×4", 1400); ok("100−20÷4×2", 9000); ok("10÷3", 333); ok("10÷3×3", 1000); ok("20÷3", 667)
         ok("1,005×3", 302); ok("1÷3×0,015", 1); ok("1÷3÷3×15×9×0,005", 8); ok("−5+10", 500); ok(",5", 50); ok("12,", 1200)
-        ok("1 200,50", 120050); ok("100000000000", Money.MAX); ok("5−10", -500, true); ok("0", 0, true)
+        ok("1 200,50", 120050); ok("100000000000", Money.MAX); ok("10000000000000", Money.MAX, e = 0); assertEquals(0, Currency.of("RWF").exp); ok("5−10", -500, true); ok("0", 0, true)
         bad("100000000000,01", TOO_BIG); bad("0,004", ZERO); bad("0÷5", ZERO); bad("5−10", NEGATIVE)
         bad("5÷0", DIV_ZERO); bad("5÷0,00", DIV_ZERO); bad("", EMPTY); bad(" ", EMPTY); bad("1200+", INCOMPLETE); bad("−", INCOMPLETE)
         bad("5×−3", SYNTAX); bad("1.234,56", SYNTAX); bad("5÷(0)", SYNTAX); bad(".", SYNTAX)

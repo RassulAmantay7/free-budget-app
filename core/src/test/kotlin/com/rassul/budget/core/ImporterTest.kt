@@ -58,6 +58,37 @@ class ImporterTest {
         counts(1, 2, only); assertEquals(1, only.missing.size)
     }
 
+    @Test fun renamedAndMerged() {
+        val (b, _) = Book().imp(coffee, lunch, taxi)
+        val w = b.wallets.values.single(); val cafe = b.categories.values.first { it.name == "Кафе" }; val tx = b.categories.values.first { it.name == "Такси" }
+        val r = b.editWallet(w.copy(name = "Наличные")).editCategory(cafe.copy(name = "Еда"))
+        r.imp(coffee, lunch, taxi).let { (x, p) -> counts(0, 3, p); assertEquals(1, x.wallets.size); assertEquals(2, x.categories.size) }
+        r.mergeCategory(tx.id, cafe.id).imp(coffee, lunch, taxi, taxi).let { (x, p) -> counts(1, 3, p); assertEquals(1, x.categories.size) }
+        b.deleteCategoryWithTxns(tx.id).imp(coffee, lunch, taxi).let { (x, p) -> counts(0, 3, p); assertEquals(1, x.categories.size) }
+    }
+
+    @Test fun oneTxnCoversOneRow() {
+        val c13 = coffee.replace("12.00", "13.00")
+        val (a, _) = Book().imp(coffee)
+        val (b, _) = a.to1300(a.coffeeTxn()).imp(c13)
+        for (f in listOf(arrayOf(c13, coffee), arrayOf(coffee, c13))) {
+            val (x, p) = b.imp(*f); counts(1, 1, p)
+            assertEquals(listOf(-1300L, -1200L), x.txns.values.map { it.amount })
+            counts(0, 2, x.imp(*f).second)
+        }
+    }
+
+    @Test fun missingUsesFileDate() {
+        val (b, _) = Book().imp(coffee, lunch); val t = b.coffeeTxn()
+        val moved = b.editTxn(t.id, t.walletId, t.categoryId, 1200, LocalDate.parse("2027-02-20"), t.note, false)
+        assertEquals(listOf(t.id), moved.imp(lunch).second.missing.map { it.id })
+    }
+
+    @Test fun oddCaseNames() {
+        val a = "2027-01-05;expense;ΟΔΟΣ;-1;EUR;İ;"; val z = "2027-01-06;expense;οδοσ;-1;EUR;i;"
+        val (b, p) = Book().imp(a, z); counts(2, 0, p); assertEquals(2, b.txns.size)
+    }
+
     @Test fun forceAdd() {
         val (b, _) = Book().imp(coffee)
         val p = Importer.plan(b, parse(coffee), setOf(2)); counts(1, 0, p)

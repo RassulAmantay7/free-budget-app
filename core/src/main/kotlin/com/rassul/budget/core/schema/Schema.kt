@@ -20,6 +20,7 @@ object Schema {
             "CREATE TABLE import_adjust(id INTEGER PRIMARY KEY, import_id INTEGER NOT NULL, wallet_id INTEGER NOT NULL, delta INTEGER NOT NULL)",
             """CREATE TABLE import_key(id INTEGER PRIMARY KEY, import_id INTEGER NOT NULL, wallet_id INTEGER NOT NULL, key TEXT NOT NULL,
                txn_id INTEGER, added INTEGER NOT NULL)""",
+            "CREATE TABLE import_alias(id INTEGER PRIMARY KEY, kind TEXT, name TEXT NOT NULL, target_id INTEGER NOT NULL)",
             "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
         ),
     )

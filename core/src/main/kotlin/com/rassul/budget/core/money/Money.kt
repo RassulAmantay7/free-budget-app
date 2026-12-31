@@ -5,7 +5,7 @@ import java.math.BigInteger
 /** Валюта: код и число знаков после запятой (ISO 4217, таблица A.1). */
 data class Currency(val code: String, val exp: Int) {
     companion object {
-        private val ZERO = setOf("JPY", "KRW", "VND", "CLP", "ISK", "PYG", "UGX", "XAF", "XOF", "XPF")
+        private val ZERO = setOf("JPY", "KRW", "VND", "CLP", "ISK", "PYG", "UGX", "XAF", "XOF", "XPF", "RWF", "VUV", "BIF", "DJF", "GNF", "KMF")
         private val THREE = setOf("KWD", "BHD", "OMR", "JOD", "TND", "IQD", "LYD")
         fun of(code: String): Currency {
             require(Regex("[A-Z]{3}").matches(code)) { "Код валюты — три латинские буквы" }

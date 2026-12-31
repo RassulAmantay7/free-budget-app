@@ -18,6 +18,7 @@ data class Book(
     val imports: Map<Long, ImportBatch> = emptyMap(),
     val adjusts: Map<Long, ImportAdjust> = emptyMap(),
     val keys: Map<Long, ImportKey> = emptyMap(),
+    val aliases: Map<Long, ImportAlias> = emptyMap(),
     val nextId: Long = 1,
 ) {
     // --- Кошельки ---
@@ -38,12 +39,13 @@ data class Book(
     fun deleteWallet(id: Long): Book = copy(
         wallets = wallets - id, txns = txns.filterValues { it.walletId != id },
         keys = keys.filterValues { it.walletId != id }, adjusts = adjusts.filterValues { it.walletId != id },
+        aliases = aliases.filterValues { it.kind != null || it.targetId != id },
     )
 
     private fun walletName(name: String, self: Long?): String {
         val n = name.trim()
         if (n.isEmpty()) throw BookError("Введите название кошелька")
-        if (wallets.values.any { it.id != self && it.name.equals(n, true) }) throw BookError("Кошелёк «$n» уже есть")
+        if (wallets.values.any { it.id != self && foldName(it.name) == foldName(n) }) throw BookError("Кошелёк «$n» уже есть")
         return n
     }
 
@@ -65,7 +67,7 @@ data class Book(
 
     private fun checkCategory(c: Category) {
         if (c.name.isEmpty()) throw BookError("Введите название категории")
-        if (categories.values.any { it.id != c.id && it.kind == c.kind && it.parentId == c.parentId && it.name.equals(c.name, true) })
+        if (categories.values.any { it.id != c.id && it.kind == c.kind && it.parentId == c.parentId && foldName(it.name) == foldName(c.name) })
             throw BookError("Категория «${c.name}» уже есть")
         val pid = c.parentId ?: return
         val p = categories[pid] ?: throw BookError("Родительская категория не найдена")
@@ -84,13 +86,14 @@ data class Book(
         return copy(
             categories = categories - gone,
             txns = txns.mapValues { (_, t) -> if (t.categoryId in gone) t.copy(categoryId = to) else t },
+            aliases = aliases.mapValues { (_, a) -> if (a.kind != null && a.targetId in gone) a.copy(targetId = to) else a },
         )
     }
 
     fun deleteCategoryWithTxns(id: Long): Book {
         removable(id)
         val gone = subtree(id)
-        return deleteTxns(txns.values.filter { it.categoryId in gone }.map { it.id }.toSet()).copy(categories = categories - gone)
+        return deleteTxns(txns.values.filter { it.categoryId in gone }.map { it.id }.toSet()).copy(categories = categories - gone, aliases = aliases.filterValues { it.kind == null || it.targetId !in gone })
     }
 
     private fun removable(id: Long): Category {

@@ -36,4 +36,11 @@ data class ImportAdjust(val id: Long, val importId: Long, val walletId: Long, va
 /** Исходный ключ одной строки файла (docs/math.md, раздел 6). txnId = null — операцию удалил пользователь. */
 data class ImportKey(val id: Long, val importId: Long, val walletId: Long, val key: String, val txnId: Long?, val added: Boolean)
 
+/** Какому кошельку ([kind] = null) или категории соответствует название из файла. Переживает переименование и объединение. */
+data class ImportAlias(val id: Long, val kind: Kind?, val name: String, val targetId: Long)
+
+/** Единое сравнение названий: без регистра, крайних пробелов и различий Unicode-записи. */
+fun foldName(s: String): String = java.text.Normalizer.normalize(s.trim(), java.text.Normalizer.Form.NFC)
+    .map { it.uppercaseChar().lowercaseChar() }.joinToString("")
+
 class BookError(message: String) : RuntimeException(message)

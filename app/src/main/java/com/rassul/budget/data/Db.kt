@@ -38,6 +38,9 @@ class Db(context: Context, name: String = NAME) : SQLiteOpenHelper(context, name
             keys = db.rows("SELECT id,import_id,wallet_id,key,txn_id,added FROM import_key ORDER BY id") {
                 ImportKey(getLong(0), getLong(1), getLong(2), getString(3), longOrNull(4), flag(5))
             }.associateBy { it.id },
+            aliases = db.rows("SELECT id,kind,name,target_id FROM import_alias ORDER BY id") {
+                ImportAlias(getLong(0), if (isNull(1)) null else Kind.valueOf(getString(1)), getString(2), getLong(3))
+            }.associateBy { it.id },
             nextId = db.rows("SELECT value FROM meta WHERE key='next_id'") { getString(0).toLong() }.firstOrNull() ?: 1L,
         )
     }
@@ -69,7 +72,12 @@ class Db(context: Context, name: String = NAME) : SQLiteOpenHelper(context, name
             db.put("import_key", BookDiff.table(old.keys, new.keys)) {
                 cv("id" to it.id, "import_id" to it.importId, "wallet_id" to it.walletId, "key" to it.key, "txn_id" to it.txnId, "added" to it.added)
             }
+            db.put("import_alias", BookDiff.table(old.aliases, new.aliases)) {
+                cv("id" to it.id, "kind" to it.kind?.name, "name" to it.name, "target_id" to it.targetId)
+            }
             db.replaceOrThrow("meta", null, cv("key" to "next_id", "value" to new.nextId.toString()))
+            // Отказ внешних ключей на COMMIT оставил бы транзакцию открытой, поэтому проверяем заранее.
+            check(db.rows("PRAGMA foreign_key_check") { 1 }.isEmpty()) { "Нарушены связи в базе" }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }

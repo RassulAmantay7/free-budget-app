@@ -26,9 +26,10 @@ object Backup {
         try {
             (context.contentResolver.openInputStream(from) ?: throw BookError("Не удалось открыть файл")).use { i -> tmp.outputStream().use { i.copyTo(it) } }
             verify(tmp)
-            db.writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            // Страховочная копия делается самой SQLite, а не копированием файла: журнал WAL мог быть не слит.
+            old.delete()
+            db.writableDatabase.execSQL("VACUUM INTO ?", arrayOf(old.path))
             db.close()
-            live.copyTo(old, overwrite = true)
             try {
                 dropJournals(live)
                 if (!tmp.renameTo(live)) throw BookError("Не удалось заменить базу")

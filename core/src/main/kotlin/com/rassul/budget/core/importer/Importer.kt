@@ -5,11 +5,13 @@ import com.rassul.budget.core.model.Book
 import com.rassul.budget.core.model.BookError
 import com.rassul.budget.core.model.Category
 import com.rassul.budget.core.model.ImportAdjust
+import com.rassul.budget.core.model.ImportAlias
 import com.rassul.budget.core.model.ImportBatch
 import com.rassul.budget.core.model.ImportKey
 import com.rassul.budget.core.model.Kind
 import com.rassul.budget.core.model.Txn
 import com.rassul.budget.core.model.Wallet
+import com.rassul.budget.core.model.foldName
 import com.rassul.budget.core.money.Currency
 import com.rassul.budget.core.money.Money
 import com.rassul.budget.core.period.Period
@@ -92,23 +94,27 @@ object Importer {
         val importId = book.nextId
         var b = book.copy(nextId = book.nextId + 1)
         val skipped = ArrayList(parsed.skipped)
-        val walletOf = HashMap<String, Long>(); for (w in book.wallets.values) walletOf.putIfAbsent(norm(w.name).lowercase(), w.id)
+        val walletOf = HashMap<String, Long>(); 
+        // Запомненное соответствие важнее нынешнего названия: иначе после переименования история задвоится.
+        for (a in book.aliases.values) if (a.kind == null) walletOf[a.name] = a.targetId
+        for (w in book.wallets.values) walletOf.putIfAbsent(foldName(w.name), w.id)
         // Одно название бывает и доходом, и расходом; верхний уровень важнее подкатегории.
         val catOf = HashMap<Pair<Kind, String>, Long>()
-        for (c in book.categories.values.sortedBy { if (it.parentId == null) 0 else 1 }) if (c.systemKey == null) catOf.putIfAbsent(c.kind to norm(c.name).lowercase(), c.id)
+        for (a in book.aliases.values) if (a.kind != null) catOf[a.kind to a.name] = a.targetId
+        for (c in book.categories.values.sortedBy { if (it.parentId == null) 0 else 1 }) if (c.systemKey == null) catOf.putIfAbsent(c.kind to foldName(c.name), c.id)
         val newW = ArrayList<Long>(); val newC = ArrayList<Long>()
         val usable = ArrayList<Triple<Row, Long, Long>>()
         for (r in parsed.rows) {
-            val wid = walletOf[r.wallet.lowercase()] ?: run {
+            val wid = walletOf[foldName(r.wallet)] ?: run {
                 val id = b.nextId
                 b = b.addWallet(r.wallet, r.currency, 0)
                 b = b.copy(wallets = b.wallets + (id to b.wallets.getValue(id).copy(importId = importId)))
-                walletOf[r.wallet.lowercase()] = id; newW += id; id
+                walletOf[foldName(r.wallet)] = id; newW += id; id
             }
             if (b.wallets.getValue(wid).currency != r.currency) {
                 skipped += Skipped(r.line, "Валюта ${r.currency.code} не совпадает с валютой кошелька", "${r.date} ${r.category}"); continue
             }
-            val cid = catOf.getOrPut(r.kind to r.category.lowercase()) {
+            val cid = catOf.getOrPut(r.kind to foldName(r.category)) {
                 val id = b.nextId
                 b = b.addCategory(r.kind, r.category)
                 b = b.copy(categories = b.categories + (id to b.categories.getValue(id).copy(importId = importId)))
@@ -120,18 +126,28 @@ object Importer {
         fun curOf(t: Txn) = book.wallets.getValue(t.walletId).currency
         fun k2t(t: Txn) = k2(t.date, t.amount, curOf(t), t.categoryId, t.note)
         val matched = arrayOfNulls<Any>(usable.size) // ImportKey (проход 1) или Txn (проход 2)
-        // Проход 1: исходные ключи. Очередность записей: неправленая операция, удалённая, правленая.
+        // Проход 1: исходные ключи. Одна операция гасит не больше одной строки, даже если у неё ключи нескольких импортов.
+        // Очередность: неправленая операция, удалённая, правленая. Пары подбираются увеличивающими путями (алгоритм Куна),
+        // чтобы строка не осталась без пары из-за порядка перебора.
         val byKey = book.keys.values.groupBy { it.walletId to it.key }
-        val usedKeys = HashSet<Long>(); val takenTxns = HashSet<Long>()
-        usable.indices.groupBy { usable[it].second to k1(usable[it].first) }.forEach { (key, idx) ->
-            val records = byKey[key] ?: return@forEach
-            val (r, _, cid) = usable[idx[0]]
+        class Edge(val key: ImportKey, val node: Long, val rank: Int)
+        val edges = usable.map { (r, wid, cid) ->
             val want = k2(r.date, r.amount, r.currency, cid, r.note)
-            // Одна операция может значиться в нескольких импортах: считаем её один раз.
-            val distinct = records.sortedBy { it.id }.distinctBy { it.txnId ?: -it.id }
-                .sortedBy { k -> val t = k.txnId?.let { book.txns[it] }; if (t == null) 1 else if (t.walletId == key.first && k2t(t) == want) 0 else 2 }
-            idx.zip(distinct).forEach { (i, k) -> matched[i] = k; usedKeys += k.id; k.txnId?.let { takenTxns += it } }
+            (byKey[wid to k1(r)] ?: emptyList()).map { k ->
+                val t = k.txnId?.let { book.txns[it] }
+                Edge(k, k.txnId ?: -k.id, if (t == null) 1 else if (t.walletId == wid && k2t(t) == want) 0 else 2)
+            }.sortedBy { it.rank }
         }
+        val owner = HashMap<Long, Int>()
+        fun assign(i: Int, rank: Int, seen: HashSet<Long>): Boolean {
+            for (e in edges[i]) if (e.rank <= rank && e.node !in owner) { owner[e.node] = i; matched[i] = e.key; return true }
+            for (e in edges[i]) if (e.rank <= rank && seen.add(e.node) && assign(owner.getValue(e.node), rank, seen)) {
+                owner[e.node] = i; matched[i] = e.key; return true
+            }
+            return false
+        }
+        for (rank in 0..2) for (i in usable.indices) if (matched[i] == null && edges[i].isNotEmpty()) assign(i, rank, HashSet())
+        val takenTxns = owner.keys.filterTo(HashSet()) { it > 0 }
         // Проход 2: текущие поля свободных операций, в том числе введённых вручную.
         val free = HashMap<Pair<Long, String>, ArrayDeque<Txn>>()
         for (t in book.txns.values.sortedBy { it.id }) if (t.id !in takenTxns) free.getOrPut(t.walletId to k2t(t)) { ArrayDeque() } += t
@@ -144,8 +160,14 @@ object Importer {
             PlannedRow(r, wid, cid, if (dup) Status.DUPLICATE else Status.ADD, if (dup) matched[i] as? Txn else null)
         }
         val span = usable.groupBy { it.second }.mapValues { (_, l) -> l.minOf { it.first.date }..l.maxOf { it.first.date } }
-        val missing = book.keys.values.asSequence().mapNotNull { it.txnId }.distinct().filter { it !in takenTxns }.mapNotNull { book.txns[it] }
-            .filter { t -> span[t.walletId]?.contains(t.date) == true }.toList()
+        // Дата берётся из исходного ключа: операцию могли перенести на другой день.
+        val missing = book.keys.values.asSequence().filter { it.txnId != null && it.txnId !in takenTxns }
+            .filter { k -> span[k.walletId]?.contains(LocalDate.parse(k.key.substring(3, 13))) == true }
+            .mapNotNull { book.txns[it.txnId] }.distinctBy { it.id }.toList()
+        // Категории, нужные только строкам-дублям, не создаём.
+        val usedCats = rows.filter { it.status == Status.ADD }.mapTo(HashSet()) { it.categoryId }
+        newC.retainAll(usedCats)
+        b = b.copy(categories = b.categories.filterKeys { it in book.categories || it in usedCats })
         return Plan(book, b, importId, rows, skipped.sortedBy { it.line }, newW.map { b.wallets.getValue(it) }, newC.map { b.categories.getValue(it) }, missing)
     }
 
@@ -186,8 +208,17 @@ object Importer {
             wallets[wid] = w.copy(initial = initial)
             val a = ImportAdjust(id++, plan.importId, wid, delta); adjusts[a.id] = a
         }
+        val aliases = LinkedHashMap(plan.staged.aliases)
+        val known = aliases.values.mapTo(HashSet()) { it.kind to it.name }
+        fun remember(kind: Kind?, name: String, target: Long) {
+            if (known.add(kind to foldName(name))) { val a = ImportAlias(id++, kind, foldName(name), target); aliases[a.id] = a }
+        }
+        for (r in plan.rows) {
+            remember(null, r.row.wallet, r.walletId)
+            if (r.categoryId in plan.staged.categories) remember(r.row.kind, r.row.category, r.categoryId)
+        }
         val batch = ImportBatch(plan.importId, fileName, createdAt, plan.added, plan.duplicates, plan.skipped.size)
-        return plan.staged.copy(wallets = wallets, txns = txns, keys = keys, adjusts = adjusts,
+        return plan.staged.copy(wallets = wallets, txns = txns, keys = keys, adjusts = adjusts, aliases = aliases,
             imports = plan.staged.imports + (batch.id to batch), nextId = id)
     }
 
@@ -213,6 +244,7 @@ object Importer {
         val usedWallets = txns.values.mapTo(HashSet()) { it.walletId }
         wallets.values.filter { it.importId in dead && it.id !in usedWallets && it.initial == 0L }.map { it.id }.forEach { wallets.remove(it) }
         return book.copy(wallets = wallets, categories = cats, txns = txns, keys = keys.filterValues { it.walletId in wallets },
-            adjusts = book.adjusts.filterValues { it.importId != importId }, imports = imports)
+            adjusts = book.adjusts.filterValues { it.importId != importId }, imports = imports,
+            aliases = book.aliases.filterValues { if (it.kind == null) it.targetId in wallets else it.targetId in cats })
     }
 }
