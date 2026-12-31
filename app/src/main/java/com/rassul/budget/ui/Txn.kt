@@ -78,7 +78,7 @@ class EditScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     private lateinit var amountInfo: TextView
     private lateinit var save: TextView
     private lateinit var padView: View
-    private lateinit var saveTop: TextView
+    private lateinit var amountRow: View
     private val errors = HashMap<String, TextView>()
 
     private fun init() {
@@ -94,7 +94,21 @@ class EditScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         st.putLong("date", (if (id != 0L) source!!.date else today).toEpochDay())
         st.putBoolean("excl", source?.excludeReport ?: false)
         st.putBoolean("more", source?.excludeReport ?: false)
-        st.putBoolean("pad", id == 0L && source == null)
+        st.putBoolean("pad", false)
+        st.putLong("seenCat", st.getLong("cat"))
+        st.putInt("kind", if (book.categories[st.getLong("cat")]?.kind == Kind.INCOME) 1 else 0)
+    }
+
+    private val kind get() = if (st.getInt("kind") == 1) Kind.INCOME else Kind.EXPENSE
+
+    /** Вид операции следует за выбранной категорией; после выбора при пустой сумме открывается калькулятор. */
+    private fun syncCategory() {
+        val c = book.categories[st.getLong("cat")] ?: return
+        st.putInt("kind", if (c.kind == Kind.INCOME) 1 else 0)
+        if (st.getLong("seenCat") != c.id) {
+            st.putLong("seenCat", c.id)
+            if (st.getString("expr", "").isEmpty()) st.putBoolean("pad", true)
+        }
     }
 
     private val wallet get() = book.wallets[st.getLong("wallet")]
@@ -103,98 +117,157 @@ class EditScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
 
     override fun view(): View {
         init()
+        syncCategory()
         val land = a.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        saveTop = a.link("Сохранить") { save() }.apply { setPadding(a.dp(12), 0, a.dp(12), 0) }
-        val bar = a.topBar(if (id == 0L) "Новая операция" else "Изменить операцию", { a.pop() }, saveTop, close = true)
+        val bar = a.topBar(if (id == 0L) "Добавить операцию" else "Изменить операцию", { a.pop() }, close = true)
 
-        val form = a.col().apply { setBackgroundColor(C.CARD); setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(16)) }
-        fun row(icon: View, content: View, desc: String, f: (() -> Unit)?): LinearLayout = a.row().apply {
-            minimumHeight = a.dp(60)
-            addView(icon, lp(a.dp(36), a.dp(36)).margins(a, r = 16))
+        // размеры строк сняты с образца экрана (411 dp по ширине)
+        val form = a.col().apply { background = a.shape(C.CARD, 6); setPadding(0, a.dp(2), 0, a.dp(2)) }
+        fun row(height: Int, icon: View, content: View, desc: String?, f: (() -> Unit)?): LinearLayout = a.row().apply {
+            minimumHeight = a.dp(height)
+            setPadding(a.dp(8), 0, a.dp(16), 0)
+            addView(icon, lp(a.dp(40), WRAP).margins(a, r = 17))
             addView(content, lp(0, WRAP, 1f))
             if (f != null) {
-                addView(a.image(IconDrawable("right", C.SUB, a.dp(18))))
                 contentDescription = desc
-                click(8) { f() }
+                click { f() }
             }
         }
         fun error(key: String) = a.tv("", 13f, C.RED).also {
-            it.setPadding(a.dp(52), 0, 0, a.dp(4))
+            it.setPadding(a.dp(65), 0, a.dp(16), a.dp(4))
             it.visibility = View.GONE
             it.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             errors[key] = it
         }
         fun center(d: android.graphics.drawable.Drawable) = a.image(d).apply { scaleType = android.widget.ImageView.ScaleType.CENTER }
 
+        form.addView(segments(), lp())
+
         val w = wallet
-        form.addView(row(center(walletIcon(w, 30)), a.tv(w?.name ?: "Выберите кошелёк"), "Кошелёк: ${w?.name ?: "не выбран"}") {
+        form.addView(row(52, center(IconDrawable("purse", C.TEXT, a.dp(24))), a.tv(w?.name ?: "Выберите кошелёк", 16f), "Кошелёк: ${w?.name ?: "не выбран"}") {
             a.sheet("Кошелёк", book.ordered().filter { !it.archived || it.id == w?.id }.map { x ->
                 Item(x.name, walletIcon(x), x.currency.code, x.id == w?.id) { st.putLong("wallet", x.id); a.render() }
             })
         }, lp())
         form.addView(error("wallet"))
-        form.addView(a.line(52))
 
-        amount = a.tv("", 32f, bold = true).apply { gravity = Gravity.CENTER_VERTICAL; minHeight = a.dp(52) }
+        amount = a.tv("", 34f, bold = true).apply { gravity = Gravity.CENTER_VERTICAL; minHeight = a.dp(52) }
         amountInfo = a.tv("", 13f, C.SUB).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        val code = a.tv(cur.code, 13f, C.TEXT, true).apply { gravity = Gravity.CENTER; background = a.shape(C.PRESS, 8) }
-        form.addView(row(code, a.col().apply { addView(amount); addView(amountInfo) }, "", null).apply {
-            click(8) { setPad(true) }
-        }, lp())
+        val code = a.tv(cur.code, 13f, C.SUB, true).apply { gravity = Gravity.CENTER; minHeight = a.dp(22); background = a.shape(C.PRESS, 6) }
+        amountRow = row(68, code, a.col().apply { addView(amount); addView(amountInfo) }, null, null).apply { click { setPad(true) } }
+        form.addView(amountRow, lp())
         form.addView(error("amount"))
-        form.addView(a.line(52))
 
         val cat = book.categories[st.getLong("cat")]
-        form.addView(row(center(if (cat != null) catIcon(cat, 32) else CircleIcon("other", C.PRESS, a.dp(32))),
-            a.tv(cat?.name ?: "Выберите категорию", 17f, if (cat == null) C.SUB else C.TEXT),
+        form.addView(row(64, center(if (cat != null) catIcon(cat, 32) else CircleIcon("", 0xFFCCCCCC.toInt(), a.dp(32)).blank()),
+            a.tv(cat?.name ?: "Выберите категорию", 22f, if (cat == null) C.SUB else C.TEXT),
             "Категория: ${cat?.name ?: "не выбрана"}") {
-            a.push("cats") { putBoolean("pick", true); putInt("kind", if (cat?.kind == Kind.INCOME) 1 else 0) }
+            a.push("cats") { putBoolean("pick", true); putInt("kind", st.getInt("kind")) }
         }, lp())
         form.addView(error("category"))
-        form.addView(a.line(52))
 
-        val note = a.input(st.getString("note", ""), "Заметка", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE) { st.putString("note", it) }
+        val note = a.input(st.getString("note", ""), "Написать заметку", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE) { st.putString("note", it) }
+        note.background = null
+        note.setPadding(0, a.dp(8), 0, a.dp(8))
         note.setOnFocusChangeListener { _, has -> if (has) setPad(false) }
-        form.addView(row(center(IconDrawable("note", C.SUB, a.dp(22))), note, "", null), lp())
-        form.addView(a.line(52))
+        form.addView(row(60, center(IconDrawable("note", C.TEXT, a.dp(22))), note, null, null), lp())
 
-        fun setDate(d: LocalDate) { st.putLong("date", d.toEpochDay()); a.render() }
-        form.addView(row(center(IconDrawable("date", C.SUB, a.dp(22))), a.tv("${date.long()}, ${date.weekday(today)}"), "Дата: ${date.long()}. Открыть календарь") {
-            a.pickDate(date, ::setDate)
-        }, lp())
-        form.addView(a.row().apply {
-            setPadding(a.dp(52), 0, 0, a.dp(4))
-            for ((text, d) in listOf("Сегодня" to today, "Вчера" to today.minusDays(1))) addView(
-                a.link(text, if (date == d) C.GREEN else C.SUB) { setDate(d) }.apply { setPadding(a.dp(12), 0, a.dp(12), 0); isSelected = date == d },
-                lp(WRAP, WRAP))
-        }, lp())
+        form.addView(dateRow(), lp())
         form.addView(error("date"))
-        form.addView(a.line(52))
 
-        if (st.getBoolean("more")) form.addView(a.toggle("Не учитывать в отчёте", st.getBoolean("excl")) { st.putBoolean("excl", it) }, lp())
-        else form.addView(a.link("Подробнее") { st.putBoolean("more", true); a.render() }, lp())
-        form.addView(error("other"))
+        val formColumn = a.col().apply {
+            setPadding(0, a.dp(12), 0, a.dp(8))
+            addView(form, lp())
+            if (st.getBoolean("more")) addView(a.toggle("Не учитывать в отчёте", st.getBoolean("excl")) { st.putBoolean("excl", it) }.apply {
+                setBackgroundColor(C.CARD); setPadding(a.dp(16), 0, a.dp(16), 0)
+            }, lp().margins(a, t = 12))
+            else addView(a.link("ДОБАВИТЬ ДЕТАЛИ") { st.putBoolean("more", true); a.render() }.apply { contentDescription = "Добавить детали" }, lp().margins(a, t = 6))
+            addView(error("other"))
+        }
 
         save = a.button("Сохранить") { save() }
-        val formColumn = a.col().apply {
-            addView(form, lp())
-            addView(save, lp().margins(a, 16, 16, 16, 16))
+        val saveBar = a.col().apply {
+            setBackgroundColor(C.CARD)
+            setPadding(a.dp(21), a.dp(6), a.dp(21), a.dp(6))
+            addView(save, lp())
         }
         val pad = keypad(land)
         padView = pad
 
         val root = a.col()
         root.addView(bar, lp())
-        val body = LinearLayout(a).apply { orientation = if (land) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL }
-        body.addView(scroll(formColumn, limit = !land), if (land) lp(0, MATCH, 1f) else lp(MATCH, 0, 1f))
-        body.addView(pad, if (land) lp(0, MATCH, 1f) else lp())
-        root.addView(body, lp(MATCH, 0, 1f))
+        val content = scroll(formColumn, limit = !land)
+        if (land) {
+            // сбоку калькулятор на всю высоту, «Сохранить» остаётся под формой
+            val left = a.col().apply { addView(content, lp(MATCH, 0, 1f)); addView(saveBar, lp()) }
+            root.addView(LinearLayout(a).apply {
+                addView(left, lp(0, MATCH, 1f))
+                addView(pad, lp(0, MATCH, 1f))
+            }, lp(MATCH, 0, 1f))
+        } else {
+            root.addView(content, lp(MATCH, 0, 1f))
+            root.addView(pad, lp())
+            root.addView(saveBar, lp())
+        }
         showPad()
         refresh()
         return root
     }
 
+    /** Переключатель «Расход | Доход»: пилюля 34 dp в области касания 48 dp. */
+    private fun segments(): View {
+        val r = a.dp(17).toFloat()
+        fun inset(d: android.graphics.drawable.Drawable) = android.graphics.drawable.InsetDrawable(d, 0, a.dp(7), 0, a.dp(7))
+        val box = a.row().apply { setPadding(a.dp(16), 0, a.dp(16), 0) }
+        listOf("Расход", "Доход").forEachIndexed { i, text ->
+            val on = i == st.getInt("kind")
+            val shape = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (on) C.GREEN_DIM else C.CARD)
+                setStroke(a.dp(1), 0xFF3A3A3E.toInt())
+                cornerRadii = if (i == 0) floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r) else floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+            }
+            box.addView(a.tv(text, 15f, C.TEXT, on).apply {
+                gravity = Gravity.CENTER
+                minHeight = a.dp(48)
+                background = inset(shape)
+                setPadding(0, 0, 0, 0)
+                isSelected = on
+                click(17) {
+                    st.putInt("kind", i)
+                    if (book.categories[st.getLong("cat")]?.kind != kind) { st.putLong("cat", 0); st.putLong("seenCat", 0) }
+                    a.render()
+                }
+            }, lp(0, WRAP, 1f))
+        }
+        return box
+    }
+
+    private fun dateRow(): View = a.row().apply {
+        fun setDate(d: LocalDate) { st.putLong("date", d.toEpochDay()); a.render() }
+        minimumHeight = a.dp(56)
+        setPadding(a.dp(8), 0, a.dp(2), 0)
+        addView(a.image(IconDrawable("date", C.TEXT, a.dp(22))).apply { scaleType = android.widget.ImageView.ScaleType.CENTER }, lp(a.dp(40), WRAP).margins(a, r = 10))
+        fun step(icon: String, desc: String, days: Long) = android.widget.FrameLayout(a).apply {
+            addView(View(a).apply { background = a.shape(C.PRESS, 16) }, android.widget.FrameLayout.LayoutParams(a.dp(30), a.dp(30), Gravity.CENTER))
+            addView(a.image(IconDrawable(icon, C.GREEN, a.dp(18))), android.widget.FrameLayout.LayoutParams(a.dp(18), a.dp(18), Gravity.CENTER))
+            contentDescription = desc
+            click(24) { setDate(date.plusDays(days)) }
+        }
+        addView(step("left", "Предыдущий день", -1), lp(a.dp(48), a.dp(48)))
+        addView(a.tv("${date.dow()}, ${date.slash()}", 16f, C.GREEN).apply {
+            gravity = Gravity.CENTER
+            minHeight = a.dp(48)
+            setPadding(a.dp(4), a.dp(6), a.dp(4), a.dp(6))
+            background = android.graphics.drawable.InsetDrawable(a.shape(C.PRESS, 18), 0, a.dp(8), 0, a.dp(8))
+            setPadding(a.dp(4), a.dp(6), a.dp(4), a.dp(6))
+            contentDescription = "Дата: ${date.long()}. Открыть календарь"
+            click(18) { a.pickDate(date, ::setDate) }
+        }, lp(0, WRAP, 1f).margins(a, 4, 0, 4, 0))
+        addView(step("right", "Следующий день", 1), lp(a.dp(48), a.dp(48)))
+    }
+
     private fun setPad(on: Boolean) {
+        if (on) reveal()
         if (st.getBoolean("pad") == on) return
         st.putBoolean("pad", on)
         if (on) a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
@@ -202,17 +275,21 @@ class EditScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
         showPad() // без перерисовки: иначе поле заметки потеряло бы фокус
     }
 
-    /** С калькулятором «Сохранить» остаётся в шапке — нижняя кнопка не отнимает место. */
-    private fun showPad() {
-        val on = st.getBoolean("pad")
-        padView.visibility = if (on) View.VISIBLE else View.GONE
-        save.visibility = if (on) View.GONE else View.VISIBLE
+    /** Калькулятор уменьшает область формы — сумма должна остаться на виду. */
+    private fun reveal() {
+        amountRow.post { amountRow.requestRectangleOnScreen(android.graphics.Rect(0, 0, amountRow.width, amountRow.height), true) }
     }
 
+    private fun showPad() {
+        padView.visibility = if (st.getBoolean("pad")) View.VISIBLE else View.GONE
+        if (st.getBoolean("pad")) reveal()
+    }
+
+    /** «Назад» сначала убирает калькулятор. */
     override fun onBack(): Boolean {
-        // «Назад» сначала убирает калькулятор, если форма уже заполнялась
-        if (st.getBoolean("pad") && st.getString("expr", "").isNotEmpty()) { setPad(false); return true }
-        return false
+        if (!st.getBoolean("pad")) return false
+        setPad(false)
+        return true
     }
 
     private fun keypad(land: Boolean): View = a.col().apply {
@@ -260,21 +337,22 @@ class EditScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     private fun refresh() {
         val e = st.getString("expr", "")
         val result = Calculator.eval(e, cur.exp)
-        val kind = book.categories[st.getLong("cat")]?.kind
         amount.text = e.ifEmpty { "0" }
-        amount.setTextColor(if (e.isEmpty()) C.SUB else if (kind == Kind.INCOME) C.BLUE else if (kind == Kind.EXPENSE) C.RED else C.TEXT)
+        amount.setTextColor(if (e.isEmpty()) C.GREEN else if (kind == Kind.INCOME) C.BLUE else C.RED)
         amount.contentDescription = "Сумма ${e.ifEmpty { "не введена" }}"
         val calc = e.any { it in "+−×÷" }
         val info: String? = when (result) {
             is Calculator.Ok -> if (calc) "= " + Money.show(result.units, cur) else null
-            is Calculator.Bad -> Calculator.message(result.error, cur)
+            is Calculator.Bad -> if (e.isEmpty()) null else Calculator.message(result.error, cur)
         }
         amountInfo.text = info ?: ""
         amountInfo.visibility = if (info == null) View.GONE else View.VISIBLE
-        amountInfo.setTextColor(if (result is Calculator.Bad && e.isNotEmpty()) C.RED else C.SUB)
-        val ok = result is Calculator.Ok && kind != null && wallet != null
-        save.enable(ok)
-        saveTop.enable(ok)
+        amountInfo.setTextColor(if (result is Calculator.Bad) C.RED else C.SUB)
+        val ok = result is Calculator.Ok && book.categories[st.getLong("cat")] != null && wallet != null
+        // серая, пока сохранить нельзя, зелёная — когда можно
+        save.isEnabled = ok
+        save.background = a.shape(if (ok) C.GREEN else C.PRESS, 24)
+        save.setTextColor(if (ok) C.ON_GREEN else C.SUB)
     }
 
     private fun save() {

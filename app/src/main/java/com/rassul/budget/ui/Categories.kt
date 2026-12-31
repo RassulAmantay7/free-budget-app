@@ -6,7 +6,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.GridLayout
-import android.widget.ImageView
+import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import com.rassul.budget.MainActivity
 import com.rassul.budget.core.model.BookError
@@ -21,47 +21,108 @@ private fun Screen.cats(kind: Kind): List<Category> =
 class CategoriesScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
     private val pick get() = st.getBoolean("pick")
     private val kind get() = if (st.getInt("kind") == 1) Kind.INCOME else Kind.EXPENSE
+    private val finding get() = st.getBoolean("find")
 
     override fun view(): View {
         val list = a.col()
         fun fill() {
             list.removeAllViews()
-            val q = foldName(st.getString("q", ""))
+            val q = if (finding) foldName(st.getString("q", "")) else ""
             val all = cats(kind)
             val children = all.filter { it.parentId != null }.groupBy { it.parentId!! }
+            if (!finding) list.addView(newRow(), lp().margins(a, b = 8))
             var shown = 0
             for (p in all.filter { it.parentId == null }) {
                 val self = q in foldName(p.name)
                 val subs = children[p.id].orEmpty().filter { self || q in foldName(it.name) }
                 if (!self && subs.isEmpty()) continue
                 val block = a.col().apply { setBackgroundColor(C.CARD) }
+                block.addView(a.line(65))
                 block.addView(row(p, false, false), lp())
                 subs.forEachIndexed { i, c -> block.addView(row(c, true, i == subs.lastIndex), lp()) }
                 list.addView(block, lp().margins(a, b = 8))
                 shown++
             }
-            if (shown == 0) list.addView(a.tv(if (all.isEmpty()) "Категорий пока нет. Нажмите «+»." else "Ничего не найдено", 15f, C.SUB).apply {
+            if (shown == 0) list.addView(a.tv(if (all.isEmpty()) "Категорий пока нет." else "Ничего не найдено", 15f, C.SUB).apply {
                 gravity = Gravity.CENTER; setPadding(a.dp(24), a.dp(32), a.dp(24), a.dp(32))
             }, lp())
         }
-        val head = a.col().apply { setBackgroundColor(C.CARD); setPadding(a.dp(16), 0, a.dp(16), a.dp(8)) }
-        head.addView(a.chips(listOf("Расход", "Доход"), st.getInt("kind")) { st.putInt("kind", it); st.remove("sy"); a.render() }, lp())
-        head.addView(a.input(st.getString("q", ""), "Поиск категории", InputType.TYPE_CLASS_TEXT) { st.putString("q", it); fill() }, lp())
         fill()
         return a.col().apply {
-            addView(a.topBar(if (pick) "Выбор категории" else "Категории", { a.pop() },
-                a.iconBtn("plus", "Новая категория") { a.push("cat") { putInt("kind", st.getInt("kind")) } }), lp())
-            addView(head, lp())
+            addView(if (finding) searchBar(::fill) else a.topBar(if (pick) "Выберите категорию" else "Категории", { a.pop() },
+                a.iconBtn("search", "Поиск") { st.putBoolean("find", true); st.remove("sy"); a.render() }), lp())
+            addView(tabs(), lp())
             addView(scroll(list), lp(MATCH, 0, 1f))
         }
     }
 
-    private fun row(c: Category, child: Boolean, last: Boolean): View = a.row().apply {
+    override fun onBack(): Boolean {
+        if (!finding) return false
+        closeSearch()
+        return true
+    }
+
+    private fun closeSearch() {
+        st.putBoolean("find", false); st.remove("q"); st.remove("sy")
+        a.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
+        a.render()
+    }
+
+    private fun searchBar(fill: () -> Unit): View = a.row().apply {
+        setBackgroundColor(C.CARD)
         minimumHeight = a.dp(56)
+        setPadding(a.dp(4), 0, a.dp(4), 0)
+        addView(a.iconBtn("back", "Закрыть поиск") { closeSearch() })
+        val field = a.input(st.getString("q", ""), "Поиск категории", InputType.TYPE_CLASS_TEXT) { st.putString("q", it); fill() }
+        field.background = null
+        addView(field, lp(0, WRAP, 1f).margins(a, l = 8))
+        if (st.getString("q", "").isEmpty()) field.post {
+            field.requestFocus()
+            a.getSystemService(InputMethodManager::class.java)?.showSoftInput(field, 0)
+        }
+    }
+
+    private fun tabs(): View = a.col().apply {
+        setBackgroundColor(C.CARD)
+        addView(a.line())
+        addView(a.row().apply {
+            listOf("Расход", "Доход").forEachIndexed { i, text ->
+                val on = i == st.getInt("kind")
+                addView(FrameLayout(a).apply {
+                    addView(a.tv(text.uppercase(), 14f, if (on) C.TEXT else C.SUB, true).apply {
+                        gravity = Gravity.CENTER
+                        minHeight = a.dp(48)
+                    }, FrameLayout.LayoutParams(MATCH, WRAP))
+                    if (on) addView(View(a).apply { background = a.shape(C.TEXT, 2) }, FrameLayout.LayoutParams(a.dp(48), a.dp(3), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+                    contentDescription = text
+                    isSelected = on
+                    click { st.putInt("kind", i); st.remove("sy"); a.render() }
+                }, lp(0, WRAP, 1f))
+            }
+        })
+        addView(a.line())
+    }
+
+    private fun newRow(): View = a.row().apply {
+        setBackgroundColor(C.CARD)
+        minimumHeight = a.dp(52)
+        setPadding(a.dp(21), 0, a.dp(16), 0)
+        addView(FrameLayout(a).apply {
+            addView(View(a).apply { background = a.shape(C.GREEN, 9) }, FrameLayout.LayoutParams(a.dp(18), a.dp(18), Gravity.CENTER))
+            addView(a.image(IconDrawable("plus", C.CARD, a.dp(14))), FrameLayout.LayoutParams(a.dp(14), a.dp(14), Gravity.CENTER))
+        }, lp(a.dp(18), a.dp(18)).margins(a, r = 26))
+        addView(a.tv("НОВАЯ КАТЕГОРИЯ", 14f, C.GREEN, true), lp(0, WRAP, 1f))
+        contentDescription = "Новая категория"
+        click { a.push("cat") { putInt("kind", st.getInt("kind")) } }
+    }
+
+    private fun row(c: Category, child: Boolean, last: Boolean): View = a.row().apply {
+        minimumHeight = a.dp(52)
         setPadding(a.dp(16), 0, a.dp(16), 0)
-        if (child) addView(TreeLine(a, last), lp(a.dp(36), MATCH))
-        addView(a.image(catIcon(c, if (child) 30 else 36)), lp(WRAP, WRAP).margins(a, r = 14))
-        addView(a.tv(c.name, if (child) 15f else 16f, bold = !child).apply { setPadding(0, a.dp(8), 0, a.dp(8)) }, lp(0, WRAP, 1f))
+        // значки: родитель 32 dp с центром 32 dp, подкатегория 26 dp с центром 43 dp, названия вровень
+        if (child) addView(TreeLine(a, last), lp(a.dp(14), MATCH))
+        addView(a.image(catIcon(c, if (child) 26 else 32)), lp(WRAP, WRAP).margins(a, r = if (child) 9 else 17))
+        addView(a.tv(c.name, 16f).apply { setPadding(0, a.dp(8), 0, a.dp(8)) }, lp(0, WRAP, 1f))
         if (pick && a.below()?.getLong("cat") == c.id) {
             addView(a.image(IconDrawable("check", C.GREEN, a.dp(22))))
             isSelected = true
@@ -72,11 +133,34 @@ class CategoriesScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
 }
 
 private class TreeLine(a: MainActivity, val last: Boolean) : View(a) {
-    private val p = android.graphics.Paint().apply { color = 0xFF55555A.toInt(); strokeWidth = a.dp(2).toFloat() }
+    private val p = android.graphics.Paint().apply { color = 0xFF55555A.toInt(); strokeWidth = a.dp(1).toFloat() }
     override fun onDraw(c: android.graphics.Canvas) {
-        val x = context.dp(17).toFloat()
+        val x = context.dp(1).toFloat()
         c.drawLine(x, 0f, x, if (last) height / 2f else height.toFloat(), p)
-        c.drawLine(x, height / 2f, width - context.dp(6).toFloat(), height / 2f, p)
+        c.drawLine(x, height / 2f, x + context.dp(10), height / 2f, p)
+    }
+}
+
+/** «Выбор иконки»: сетка по 6; выбранный значок и его цвет круга уходят в правку категории под этим экраном. */
+class IconPickerScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
+    override fun view(): View {
+        val current = a.below()?.getString("icon")
+        val body = a.col().apply { setBackgroundColor(C.CARD); setPadding(a.dp(8), a.dp(8), a.dp(8), a.dp(8)) }
+        for (line in Art.all.entries.chunked(6)) body.addView(a.row().apply {
+            for ((id, pic) in line) addView(FrameLayout(a).apply {
+                val on = id == current
+                if (on) addView(View(a).apply { background = a.shape(C.TEXT, 26) }, FrameLayout.LayoutParams(a.dp(50), a.dp(50), Gravity.CENTER))
+                addView(a.image(CircleIcon(id, pic.color, a.dp(44))), FrameLayout.LayoutParams(a.dp(44), a.dp(44), Gravity.CENTER))
+                contentDescription = "Значок: ${pic.title}"
+                isSelected = on
+                click(26) {
+                    a.below()?.apply { putString("icon", id); putInt("color", pic.color) }
+                    a.pop()
+                }
+            }, lp(0, a.dp(70), 1f))
+            repeat(6 - line.size) { addView(View(a), lp(0, 1, 1f)) }
+        }, lp())
+        return page(a.topBar("Выбор иконки", { a.pop() }), body)
     }
 }
 
@@ -103,8 +187,14 @@ class CategoryScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
             st.putInt("kind", it); st.putLong("parent", 0); a.render()
         }, lp().margins(a, b = 12))
 
-        val preview = a.image(CircleIcon(st.getString("icon")!!, st.getInt("color"), a.dp(56)))
-        body.addView(preview, lp(a.dp(56), a.dp(56)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        val icon = st.getString("icon")!!
+        body.addView(a.col().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(a.image(CircleIcon(icon, st.getInt("color"), a.dp(72))), lp(a.dp(72), a.dp(72)))
+            addView(a.tv("Сменить значок", 14f, C.GREEN, true), lp(WRAP, WRAP).margins(a, t = 6))
+            contentDescription = "Значок: ${Art.all[icon]?.title ?: Icons.categoryNames[icon]}. Сменить значок"
+            click(8) { a.push("icons") }
+        }, lp(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL })
         val name = Field(a, "Название", st.getString("name")!!, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) { st.putString("name", it) }
         body.addView(name.view, lp().margins(a, t = 8))
 
@@ -119,23 +209,10 @@ class CategoryScreen(a: MainActivity, st: Bundle) : Screen(a, st) {
 
         val columns = (minOf(a.resources.configuration.screenWidthDp, 600) - 32) / 52
         fun grid() = GridLayout(a).apply { columnCount = columns }
-        body.addView(a.tv("Значок", 13f, C.SUB), lp().margins(a, t = 16))
-        body.addView(grid().apply {
-            for (icon in Icons.category.keys) {
-                val on = icon == st.getString("icon")
-                addView(ImageView(a).apply {
-                    setImageDrawable(CircleIcon(icon, if (on) st.getInt("color") else 0xFF48484A.toInt(), a.dp(38)))
-                    scaleType = ImageView.ScaleType.CENTER
-                    if (on) background = a.shape(0xFF5A5A5E.toInt(), 26)
-                    contentDescription = "Значок: ${Icons.categoryNames[icon]}"
-                    isSelected = on
-                    click(26) { st.putString("icon", icon); a.render() }
-                }, a.dp(52), a.dp(52))
-            }
-        }, lp())
         body.addView(a.tv("Цвет", 13f, C.SUB), lp().margins(a, t = 12))
         body.addView(grid().apply {
-            Icons.palette.forEachIndexed { i, color ->
+            val own = Art.all[st.getString("icon")]?.color
+            (Icons.palette.toList() + listOfNotNull(own)).distinct().forEachIndexed { i, color ->
                 val on = color == st.getInt("color")
                 addView(FrameLayout(a).apply {
                     addView(View(a).apply { background = a.shape(color, 18) }, FrameLayout.LayoutParams(a.dp(36), a.dp(36), Gravity.CENTER))

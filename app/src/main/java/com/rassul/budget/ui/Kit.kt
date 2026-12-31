@@ -257,6 +257,7 @@ fun LocalDate.weekday(today: LocalDate): String = when (this) {
     today.minusDays(1) -> "Вчера"
     else -> DOW[dayOfWeek.value - 1]
 }
+fun LocalDate.dow(): String = DOW[dayOfWeek.value - 1]
 fun LocalDate.slash(): String = "%02d/%02d/%d".format(dayOfMonth, monthValue, year)
 fun LocalDate.dm(): String = "%02d/%02d".format(dayOfMonth, monthValue)
 fun YearMonth.short(): String = SHORT[monthValue - 1]

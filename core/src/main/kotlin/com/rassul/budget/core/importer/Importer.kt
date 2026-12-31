@@ -4,6 +4,7 @@ import com.rassul.budget.core.ledger.Ledger
 import com.rassul.budget.core.model.Book
 import com.rassul.budget.core.model.BookError
 import com.rassul.budget.core.model.Category
+import com.rassul.budget.core.model.DefaultCategories
 import com.rassul.budget.core.model.ImportAdjust
 import com.rassul.budget.core.model.ImportAlias
 import com.rassul.budget.core.model.ImportBatch
@@ -168,6 +169,7 @@ object Importer {
         val usedCats = rows.filter { it.status == Status.ADD }.mapTo(HashSet()) { it.categoryId }
         newC.retainAll(usedCats)
         b = b.copy(categories = b.categories.filterKeys { it in book.categories || it in usedCats })
+        b = DefaultCategories.refresh(b) // значки и вложенность известных категорий: в файле их нет
         return Plan(book, b, importId, rows, skipped.sortedBy { it.line }, newW.map { b.wallets.getValue(it) }, newC.map { b.categories.getValue(it) }, missing)
     }
 
